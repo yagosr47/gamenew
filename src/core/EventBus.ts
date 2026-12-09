@@ -1,0 +1,125 @@
+import type { Object3D } from 'three';
+
+/* ------------------------------------------------------------------ */
+/*  Tipos compartilhados do contrato de eventos                        */
+/* ------------------------------------------------------------------ */
+
+/** Vetor somente-leitura. `THREE.Vector3` é compatível — não copie, só leia. */
+export interface Vec3Like {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** Tipos de entidade conhecidos. Cada um pode ter uma entrada no VISUAL_MANIFEST. */
+export type EntityKind = 'player';
+
+/** Estados de locomoção. Mapeados 1:1 para clipes de animação em `src/graphics/`. */
+export type LocomotionState = 'idle' | 'walk' | 'jump' | 'fall';
+
+/** Estado macro da aplicação. */
+export type GameState = 'menu' | 'playing' | 'paused';
+
+/** Pedidos que a UI pode fazer ao orquestrador (main.ts). */
+export type UiAction = 'play' | 'pause' | 'resume' | 'menu';
+
+/**
+ * MAPA DE EVENTOS — o contrato entre `core`, `graphics` e `ui`.
+ * Payload `undefined` = evento sem dados (`bus.emit('input:jump')`).
+ *
+ * Regras (ver ARCHITECTURE.md §4):
+ *  - Adicionar eventos é permitido; renomear/remover exige atualizar todos os consumidores.
+ *  - Payloads são somente-leitura para quem escuta.
+ */
+export interface GameEvents {
+  // Aplicação
+  'game:state': { state: GameState; previous: GameState };
+  'ui:request': { action: UiAction };
+
+  // Loop (emitido apenas quando a simulação NÃO está pausada)
+  'loop:tick': { dt: number; elapsed: number };
+
+  // Entrada
+  'input:jump': undefined;
+  'input:pause-toggle': undefined;
+
+  // Entidades
+  'entity:spawned': {
+    id: string;
+    kind: EntityKind;
+    /** Nó raiz da entidade (posição/rotação controladas pelo core). Graphics só adiciona filhos. */
+    root: Object3D;
+    /** Malha provisória. Graphics pode escondê-la (`visible = false`) ao anexar o modelo real. */
+    placeholder: Object3D;
+  };
+  'entity:despawned': { id: string };
+  'entity:moved': { id: string; position: Vec3Like; velocity: Vec3Like; grounded: boolean };
+  'entity:state': { id: string; state: LocomotionState; previous: LocomotionState };
+  'entity:jumped': { id: string };
+  'entity:landed': { id: string; impactSpeed: number };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Implementação                                                      */
+/* ------------------------------------------------------------------ */
+
+export type EventHandler<P> = (payload: P) => void;
+type EmitArgs<P> = [P] extends [undefined] ? [] : [payload: P];
+type AnyHandler = (payload: unknown) => void;
+
+/**
+ * Pub/Sub tipado e síncrono.
+ * Um erro em um listener é registrado no console e não interrompe os demais.
+ */
+export class EventBus<Events extends object = GameEvents> {
+  private readonly handlers = new Map<keyof Events, Set<AnyHandler>>();
+
+  /** Inscreve um listener. Retorna a função de cancelamento. */
+  on<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): () => void {
+    let set = this.handlers.get(type);
+    if (!set) {
+      set = new Set();
+      this.handlers.set(type, set);
+    }
+    set.add(handler as AnyHandler);
+    return () => this.off(type, handler);
+  }
+
+  /** Inscreve um listener que dispara apenas uma vez. */
+  once<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): () => void {
+    const off = this.on(type, (payload) => {
+      off();
+      handler(payload);
+    });
+    return off;
+  }
+
+  off<K extends keyof Events>(type: K, handler: EventHandler<Events[K]>): void {
+    const set = this.handlers.get(type);
+    if (!set) return;
+    set.delete(handler as AnyHandler);
+    if (set.size === 0) this.handlers.delete(type);
+  }
+
+  emit<K extends keyof Events>(type: K, ...args: EmitArgs<Events[K]>): void {
+    const set = this.handlers.get(type);
+    if (!set || set.size === 0) return;
+    const payload = args[0];
+    // Cópia: listeners podem se desinscrever durante o dispatch.
+    for (const handler of [...set]) {
+      try {
+        handler(payload);
+      } catch (error) {
+        console.error(`[EventBus] Erro no listener de "${String(type)}":`, error);
+      }
+    }
+  }
+
+  listenerCount<K extends keyof Events>(type: K): number {
+    return this.handlers.get(type)?.size ?? 0;
+  }
+
+  clear(): void {
+    this.handlers.clear();
+  }
+}

@@ -1,0 +1,97 @@
+name: Release (.zip offline)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag existente para (re)gerar a release, ex.: v0.1.0'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Empacotar e publicar
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Checar fronteiras de arquitetura
+        run: npm run check:arch
+
+      - name: Build (typecheck + vite)
+        run: npm run build
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+          VITE_APP_VERSION: ${{ env.TAG }}
+
+      - name: Adicionar LEIA-ME ao pacote
+        run: |
+          cat > dist/LEIA-ME.txt <<EOF
+          ${GITHUB_REPOSITORY#*/} — ${TAG}
+          ============================================
+
+          COMO JOGAR OFFLINE
+          1. Extraia este .zip em uma pasta.
+          2. Abra o arquivo index.html no Chrome, Edge ou Firefox.
+
+          CONTROLES
+            WASD / Setas  mover
+            Espaço        pular
+            ESC           pausar
+
+          SE ALGUM MODELO 3D NÃO APARECER
+          Alguns navegadores bloqueiam o carregamento de arquivos .glb via file://.
+          Nesse caso, rode um servidor local dentro da pasta extraída:
+            npx serve .            (Node.js)
+            python -m http.server  (Python 3)
+          e acesse o endereço exibido (ex.: http://localhost:3000).
+
+          Versão online: https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/
+          EOF
+
+      - name: Gerar .zip
+        id: pack
+        run: |
+          NAME="${GITHUB_REPOSITORY#*/}-${TAG}"
+          (cd dist && zip -r -9 "../${NAME}.zip" . -x '*.gitkeep')
+          echo "zip=${NAME}.zip" >> "$GITHUB_OUTPUT"
+          ls -lh "${NAME}.zip"
+
+      - name: Criar/atualizar GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.pack.outputs.zip }}
+        run: |
+          PRERELEASE=""
+          if [[ "$TAG" == *-* ]]; then PRERELEASE="--prerelease"; fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            gh release create "$TAG" "$ZIP" \
+              --title "$TAG" \
+              --generate-notes \
+              --verify-tag \
+              $PRERELEASE
+          fi

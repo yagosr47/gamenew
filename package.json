@@ -1,0 +1,25 @@
+{
+  "name": "gamenew",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Fundação de um jogo 3D Web (Vite + TypeScript + Three.js) com deploy no GitHub Pages e releases offline em .zip.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "check:arch": "node scripts/check-architecture.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "engines": {
+    "node": ">=20.19"
+  }
+}

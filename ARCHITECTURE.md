@@ -1,0 +1,190 @@
+# ARCHITECTURE.md — Contrato Técnico
+
+> **Este documento é normativo.** Toda contribuição (humana ou de IA) deve segui-lo.
+> Em caso de conflito entre este arquivo e um comentário no código, **este arquivo vence** —
+> e o código deve ser corrigido.
+
+Stack: **Vite + TypeScript (strict) + Three.js**. Saídas: site no **GitHub Pages** e **.zip offline** nas **GitHub Releases**.
+
+---
+
+## 1. Papéis
+
+O projeto é desenvolvido em paralelo por dois agentes com territórios separados:
+
+| Papel | Sigla | Responsável por | Pode escrever em |
+|---|---|---|---|
+| **IA de Mecânicas** | `MEC` | regras do jogo, física, entrada, entidades, estados, câmera, fases, inimigos | `src/core/**` |
+| **IA de Gráficos** | `GFX` | modelos 3D, materiais, animações, efeitos visuais, troca de placeholders | `src/graphics/**`, `public/models/**` |
+
+Arquivos de **zona compartilhada** só mudam com justificativa explícita no commit/PR e sem quebrar o outro lado:
+`src/main.ts`, `src/ui/**`, `src/style.css`, `index.html`, `ARCHITECTURE.md`, configs (`package.json`, `tsconfig.json`, `vite.config.ts`), `.github/**`, `scripts/**`.
+
+**Regra de ouro:** cada agente **nunca edita arquivos do território do outro**. Se precisar de algo de lá, pede via contrato de eventos (§4) ou deixa um `TODO(MEC)` / `TODO(GFX)` no seu próprio território.
+
+---
+
+## 2. Mapa do repositório
+
+```text
+/
+├── .github/workflows/
+│   ├── deploy-web.yml      # push em main → build → GitHub Pages
+│   └── release-zip.yml     # tag v* → build → .zip → GitHub Release
+├── public/models/          # [GFX] .glb/.gltf servidos como ./models/<arquivo>
+├── scripts/check-architecture.mjs  # fiscal das fronteiras (roda na CI)
+├── src/
+│   ├── main.ts             # [compartilhado] composition root + máquina de estados da app
+│   ├── style.css           # [compartilhado] estilo do portal
+│   ├── ui/PortalUI.ts      # [compartilhado] menu, pausa, HUD, tela cheia, download
+│   ├── core/               # [MEC]
+│   │   ├── EventBus.ts     #   Pub/Sub tipado + MAPA DE EVENTOS (o contrato)
+│   │   ├── GameLoop.ts     #   requestAnimationFrame + deltaTime limitado
+│   │   ├── InputManager.ts #   WASD/Setas, Espaço, ESC
+│   │   └── WorldSandbox.ts #   cena de testes, física simples, câmera, jogador placeholder
+│   └── graphics/           # [GFX]
+│       ├── AssetLoader.ts  #   GLTF/GLB com cache, somente caminhos ./models/
+│       └── VisualRegistry.ts # manifesto visual + troca de placeholders + animações
+└── ARCHITECTURE.md
+```
+
+---
+
+## 3. Regras de dependência (verificadas na CI)
+
+```text
+          ┌──────────── main.ts (composição) ────────────┐
+          ▼                    ▼                         ▼
+       src/ui  ──type──▶   src/core   ◀──type──    src/graphics
+                              ▲                          │
+                              └──── somente EventBus ────┘
+```
+
+| De ↓ / Para → | `core` | `graphics` | `ui` | `three` |
+|---|---|---|---|---|
+| **core** | ✅ | ❌ | ❌ | ✅ |
+| **graphics** | ⚠️ só `import type` | ✅ | ❌ | ✅ (+ `three/addons`) |
+| **ui** | ⚠️ só `import type` | ❌ | ✅ | ❌ (evitar) |
+| **main.ts** | ✅ | ✅ | ✅ | ✅ |
+
+- A comunicação **em tempo de execução** entre `core` ↔ `graphics` ↔ `ui` acontece **exclusivamente pelo `EventBus`**.
+- `npm run check:arch` falha o build se essas regras forem violadas. Não desative essa verificação.
+- Nenhuma dependência de runtime nova além de `three` sem atualizar este documento.
+
+---
+
+## 4. Contrato de eventos (`src/core/EventBus.ts → GameEvents`)
+
+| Evento | Payload | Emitido por | Consumido por |
+|---|---|---|---|
+| `game:state` | `{ state, previous }` (`'menu' \| 'playing' \| 'paused'`) | main | ui, qualquer |
+| `ui:request` | `{ action: 'play' \| 'pause' \| 'resume' \| 'menu' }` | ui | main |
+| `loop:tick` | `{ dt, elapsed }` — só quando **não** pausado | GameLoop | graphics (mixers), qualquer |
+| `input:jump` | — | InputManager | qualquer (SFX/VFX) |
+| `input:pause-toggle` | — | InputManager | main |
+| `entity:spawned` | `{ id, kind, root, placeholder }` | core | graphics |
+| `entity:despawned` | `{ id }` | core | graphics |
+| `entity:moved` | `{ id, position, velocity, grounded }` (a cada quadro) | core | graphics, qualquer |
+| `entity:state` | `{ id, state, previous }` (`'idle' \| 'walk' \| 'jump' \| 'fall'`) | core | graphics (animações) |
+| `entity:jumped` | `{ id }` | core | graphics (VFX/SFX) |
+| `entity:landed` | `{ id, impactSpeed }` | core | graphics (poeira, shake) |
+
+**Regras de evolução**
+
+1. **Adicionar** evento/campo opcional: permitido a `MEC` (dono do arquivo). `GFX` solicita via `TODO(MEC)` no próprio território.
+2. **Renomear/remover/mudar tipo**: proibido sem atualizar todos os consumidores **e** esta tabela no mesmo commit.
+3. Payloads são **somente-leitura** para quem escuta. `position`/`velocity` podem ser o próprio `Vector3` do core — **nunca mutar**, copie se precisar guardar.
+4. Listeners devem ser baratos: `entity:moved` e `loop:tick` disparam todo quadro.
+5. Eventos de domínio usam o formato `dominio:verbo-no-passado` (`entity:landed`) ou `dominio:substantivo` (`game:state`).
+
+---
+
+## 5. Contrato de entidades (core ⇄ graphics)
+
+Ao emitir `entity:spawned`, o core entrega:
+
+- **`root: Object3D`** — **propriedade do core.** O core controla `position`, `rotation`, `scale` e a hierarquia acima dele.
+  `GFX` **apenas adiciona filhos** ao `root` (o modelo) e nunca move o `root`.
+- **`placeholder: Object3D`** — malha provisória do core. `GFX` pode **somente** alternar `placeholder.visible`.
+  Se o carregamento do modelo falhar, o placeholder **deve** continuar visível.
+
+**Convenções espaciais (obrigatórias para modelos):**
+
+| Item | Convenção |
+|---|---|
+| Unidade | 1 unidade = **1 metro** |
+| Eixo vertical | **+Y** para cima |
+| Frente do personagem | **+Z local** (o core gira o `root` em Y para a direção do movimento) |
+| Origem (pivot) | **nos pés**, centralizado em X/Z |
+| Altura de referência do jogador | **1,6 m** (`PLAYER_DIMENSIONS` em `WorldSandbox.ts`) |
+
+Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_MANIFEST`, nunca no core.
+
+---
+
+## 6. Regras de assets 3D (`public/models/`)
+
+1. Formato: **`.glb`** (preferido) ou `.gltf` com recursos embutidos. Sem `.fbx`/`.obj` no runtime.
+2. Caminhos **sempre relativos**: o código referencia `'player.glb'` → resolvido para `./models/player.glb`.
+   `AssetLoader.resolveModelPath` **rejeita** `/abs`, `http(s)://` e `..`. Isso mantém Pages (subpasta `/<repo>/`) e o .zip offline funcionando.
+3. Nomes de arquivo: `kebab-case` minúsculo, sem espaços/acentos (`player.glb`, `props/crate-wood.glb`).
+4. Orçamento por personagem: ≤ **3 MB** e ≤ **20 mil triângulos**; texturas ≤ **2048²** (preferir 1024²). Props: ≤ 500 KB.
+5. Nomes de clipes de animação do jogador: **`Idle`, `Walk`, `Jump`, `Fall`** (mapeados em `VisualDefinition.animations`).
+   Clipes faltantes caem no fallback definido em `STATE_FALLBACKS`.
+6. Todo asset novo deve ser registrado no `VISUAL_MANIFEST` (em `VisualRegistry.ts`) — não carregue modelos "soltos" pelo código.
+7. Licença/autoria do asset anotada em `public/models/CREDITS.md` quando não for de autoria própria.
+
+---
+
+## 7. Tempo, loop e física
+
+- Toda lógica dependente de tempo usa o **`dt` em segundos** recebido em `update(dt, elapsed)` ou `loop:tick`.
+- **Proibido** em gameplay: `setTimeout`/`setInterval`, `Date.now()`, `performance.now()` direto — eles ignoram a pausa.
+- `dt` é limitado a `0.1 s` (`GameLoop.maxDelta`) para evitar túneis/teleportes após travadas.
+- Suavizações usam forma independente de FPS: `1 - Math.exp(-taxa * dt)`.
+- Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
+
+---
+
+## 8. Entrada, estados e UI
+
+- Teclas em `KEY_BINDINGS` (`InputManager.ts`), por `KeyboardEvent.code` (independe do layout ABNT/US).
+- O `InputManager` só aceita gameplay quando o estado é `playing` (`setEnabled`).
+- Máquina de estados da aplicação vive **somente** em `main.ts`: `menu → playing ⇄ paused → menu`.
+- Pausa automática: `ESC`/`P`, saída da tela cheia, aba oculta.
+- A UI **não** chama sistemas diretamente: emite `ui:request` e reage a `game:state`.
+
+---
+
+## 9. Build, deploy e release
+
+| Ação | Resultado |
+|---|---|
+| `npm run dev` | servidor local com HMR |
+| `npm run build` | `tsc --noEmit` + `vite build` → `dist/` |
+| `npm run check:arch` | valida §3 |
+| push em `main` | **deploy-web.yml** publica em `https://<usuario>.github.io/<repo>/` |
+| `git tag v0.1.0 && git push origin v0.1.0` | **release-zip.yml** cria a Release com `<repo>-v0.1.0.zip` |
+
+- `base: './'` e saída em **um único script clássico (IIFE)**: o `index.html` do .zip abre com duplo clique (`file://`).
+- Tags com hífen (`v0.2.0-beta.1`) viram **pré-release**.
+- O botão **Baixar Jogo (.zip)** aponta para `https://github.com/<repo>/releases/latest`.
+
+---
+
+## 10. Checklist antes de cada commit
+
+- [ ] Editei **somente** meu território (ou a zona compartilhada com justificativa).
+- [ ] `npm run build` e `npm run check:arch` passam sem erros.
+- [ ] Sem `any`, sem `// @ts-ignore`, sem `as unknown as` para burlar tipos.
+- [ ] Eventos novos foram adicionados em `GameEvents` **e** na tabela do §4.
+- [ ] Assets novos seguem §5–§6 e estão no `VISUAL_MANIFEST`.
+- [ ] O jogo continua jogável com o placeholder se um `.glb` faltar.
+
+## 11. Proibições explícitas
+
+- ❌ `core` importar `three/addons`, `graphics/` ou `ui/`.
+- ❌ `graphics` mover `root`, alterar física, ler teclado ou emitir eventos `entity:*`.
+- ❌ Caminhos absolutos ou URLs externas para assets/scripts (quebra Pages e offline).
+- ❌ Dependências de CDN em runtime (o .zip precisa funcionar sem internet).
+- ❌ Alterar `base`, o formato `iife` ou os workflows sem atualizar este documento.
