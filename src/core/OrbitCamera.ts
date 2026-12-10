@@ -1,4 +1,5 @@
 import { PerspectiveCamera, Vector3 } from 'three';
+import type { CollisionWorld } from './CollisionWorld';
 
 /** `menu` = órbita automática; `play` = órbita controlada pelo jogador. */
 export type CameraMode = 'menu' | 'play';
@@ -28,6 +29,11 @@ export interface OrbitCameraOptions {
   followRate?: number;
   /** Suavização do ponto observado (1/s). */
   lookRate?: number;
+  /**
+   * Geometria estática do mundo. Com ela a câmera encurta a órbita quando um sólido
+   * fica entre o jogador e a câmera (nunca atravessa parede). Opcional.
+   */
+  collision?: CollisionWorld;
 }
 
 const DEFAULTS = {
@@ -51,6 +57,10 @@ type ResolvedOptions = { [K in keyof typeof DEFAULTS]: number };
 
 /** Altura mínima da câmera acima do chão (m) — evita "enterrar" a câmera no arraste. */
 const MIN_CAMERA_HEIGHT = 0.45;
+/** Folga da câmera contra os sólidos (m): o raio é inflado nesse valor. */
+const CAMERA_CLEARANCE = 0.25;
+/** Distância mínima ao ponto observado quando há obstáculo colado (m). */
+const MIN_OBSTACLE_DISTANCE = 0.9;
 
 /**
  * Câmera de terceira pessoa: orbita o jogador em torno de si.
@@ -66,9 +76,11 @@ export class OrbitCamera {
   readonly camera: PerspectiveCamera;
 
   private readonly options: ResolvedOptions;
+  private readonly collision: CollisionWorld | undefined;
   private readonly lookTarget = new Vector3();
   private readonly desiredTarget = new Vector3();
   private readonly desiredPosition = new Vector3();
+  private readonly cameraDirection = new Vector3();
 
   /** Ângulo em torno de +Y. 0 = câmera em +Z (atrás do "norte" da cena). */
   private yaw = 0;
@@ -76,7 +88,23 @@ export class OrbitCamera {
   private distance: number;
 
   constructor(options: OrbitCameraOptions = {}) {
-    this.options = { ...DEFAULTS, ...options };
+    this.options = {
+      fov: options.fov ?? DEFAULTS.fov,
+      distance: options.distance ?? DEFAULTS.distance,
+      minDistance: options.minDistance ?? DEFAULTS.minDistance,
+      maxDistance: options.maxDistance ?? DEFAULTS.maxDistance,
+      zoomRate: options.zoomRate ?? DEFAULTS.zoomRate,
+      pitch: options.pitch ?? DEFAULTS.pitch,
+      minPitch: options.minPitch ?? DEFAULTS.minPitch,
+      maxPitch: options.maxPitch ?? DEFAULTS.maxPitch,
+      lookHeight: options.lookHeight ?? DEFAULTS.lookHeight,
+      menuOrbitSpeed: options.menuOrbitSpeed ?? DEFAULTS.menuOrbitSpeed,
+      menuOrbitRadius: options.menuOrbitRadius ?? DEFAULTS.menuOrbitRadius,
+      menuOrbitHeight: options.menuOrbitHeight ?? DEFAULTS.menuOrbitHeight,
+      followRate: options.followRate ?? DEFAULTS.followRate,
+      lookRate: options.lookRate ?? DEFAULTS.lookRate,
+    };
+    this.collision = options.collision;
     this.pitch = this.options.pitch;
     this.distance = this.options.distance;
     this.camera = new PerspectiveCamera(this.options.fov, 1, 0.1, 400);
@@ -144,7 +172,12 @@ export class OrbitCamera {
     this.lookTarget.lerp(this.desiredTarget, 1 - Math.exp(-this.options.lookRate * dt));
 
     this.computeOrbitPosition(this.lookTarget, this.desiredPosition);
+    this.keepCameraClear(this.lookTarget, this.desiredPosition);
+
     this.camera.position.lerp(this.desiredPosition, 1 - Math.exp(-this.options.followRate * dt));
+    // A posição interpolada também é encurtada: em deslocamento rápido a câmera
+    // não pode "atravessar" a parede entre um quadro e outro.
+    this.keepCameraClear(this.lookTarget, this.camera.position);
     if (this.camera.position.y < MIN_CAMERA_HEIGHT) this.camera.position.y = MIN_CAMERA_HEIGHT;
 
     this.camera.lookAt(this.lookTarget);
@@ -155,7 +188,29 @@ export class OrbitCamera {
     this.desiredTarget.copy(focus).setY(focus.y + this.options.lookHeight);
     this.lookTarget.copy(this.desiredTarget);
     this.computeOrbitPosition(this.lookTarget, this.camera.position);
+    this.keepCameraClear(this.lookTarget, this.camera.position);
+    if (this.camera.position.y < MIN_CAMERA_HEIGHT) this.camera.position.y = MIN_CAMERA_HEIGHT;
     this.camera.lookAt(this.lookTarget);
+  }
+
+  /**
+   * Encurta a câmera até o primeiro sólido entre o foco e ela (muta `point`).
+   * Sem `collision`, não faz nada.
+   */
+  private keepCameraClear(origin: Vector3, point: Vector3): void {
+    const collision = this.collision;
+    if (!collision) return;
+
+    this.cameraDirection.copy(point).sub(origin);
+    const distance = this.cameraDirection.length();
+    if (distance < 1e-4) return;
+
+    this.cameraDirection.divideScalar(distance);
+    const free = collision.raycastDistance(origin, this.cameraDirection, distance, CAMERA_CLEARANCE);
+    if (free >= distance) return;
+
+    const safe = Math.max(free - CAMERA_CLEARANCE, MIN_OBSTACLE_DISTANCE);
+    point.copy(origin).addScaledVector(this.cameraDirection, Math.min(safe, distance));
   }
 
   /* ------------------------------------------------------------------ */

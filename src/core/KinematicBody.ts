@@ -12,6 +12,11 @@ export interface KinematicBodyOptions {
   radius?: number;
   /** Altura do corpo (m). Padrão: 1.6 (jogador). */
   height?: number;
+  /**
+   * Altura máxima de degrau que o corpo sobe andando (m). Padrão: 0.3.
+   * `0` desliga o degrau automático (toda elevação exige pulo).
+   */
+  stepHeight?: number;
 }
 
 /** Pouso detectado em um passo de simulação. */
@@ -44,6 +49,7 @@ export class KinematicBody {
   readonly bounds: number;
   readonly radius: number;
   readonly height: number;
+  readonly stepHeight: number;
   grounded = true;
 
   constructor(options: KinematicBodyOptions) {
@@ -52,6 +58,7 @@ export class KinematicBody {
     this.bounds = options.bounds ?? Number.POSITIVE_INFINITY;
     this.radius = options.radius ?? 0.4;
     this.height = options.height ?? 1.6;
+    this.stepHeight = options.stepHeight ?? 0.3;
   }
 
   /** Velocidade no plano XZ (m/s). */
@@ -149,18 +156,51 @@ export class KinematicBody {
     const stepZ = dz / steps;
 
     for (let i = 0; i < steps; i++) {
-      if (stepX !== 0) {
-        this.position.x += stepX;
-        if (collision.pushOutOfSolids(this.position, this.radius, this.height, 'x')) {
-          this.velocity.x = 0;
-        }
-      }
-      if (stepZ !== 0) {
-        this.position.z += stepZ;
-        if (collision.pushOutOfSolids(this.position, this.radius, this.height, 'z')) {
-          this.velocity.z = 0;
-        }
+      if (stepX !== 0) this.moveAxis('x', stepX, collision);
+      if (stepZ !== 0) this.moveAxis('z', stepZ, collision);
+    }
+  }
+
+  /** Avança um eixo, desliza na face do sólido e tenta subir degrau baixo. */
+  private moveAxis(axis: 'x' | 'z', delta: number, collision: CollisionWorld): void {
+    this.position[axis] += delta;
+    if (!collision.pushOutOfSolids(this.position, this.radius, this.height, axis)) return;
+
+    if (this.tryStepUp(axis, delta, collision)) return;
+    this.velocity[axis] = 0;
+  }
+
+  /**
+   * Degrau automático: sobe até `stepHeight` quando o corpo está apoiado e o avanço é
+   * bloqueado por um bloco baixo. Tenta o mesmo deslocamento elevado; se ainda bater
+   * (parede de verdade) ou se não houver piso sob os pés, desfaz tudo.
+   */
+  private tryStepUp(axis: 'x' | 'z', delta: number, collision: CollisionWorld): boolean {
+    if (!this.grounded || this.stepHeight <= 0) return false;
+
+    const pushedX = this.position.x;
+    const pushedZ = this.position.z;
+    const originalY = this.position.y;
+
+    this.position.y = originalY + this.stepHeight;
+    this.position[axis] += delta;
+
+    if (!collision.pushOutOfSolids(this.position, this.radius, this.height, axis)) {
+      const support = collision.supportHeight(
+        this.position.x,
+        this.position.z,
+        this.radius,
+        this.position.y + GROUND_SNAP,
+      );
+      if (support > originalY + 1e-4 && support <= this.position.y + GROUND_SNAP) {
+        this.position.y = support;
+        this.velocity.y = 0;
+        this.grounded = true;
+        return true;
       }
     }
+
+    this.position.set(pushedX, originalY, pushedZ);
+    return false;
   }
 }

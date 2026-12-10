@@ -65,6 +65,7 @@ export const DEBUG_NODE_PREFIX = 'debug:';
  * Níveis de verdade serão montados pela camada de jogo sobre `addSolidBlock`.
  */
 const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
+  { id: 'curb', center: [5.4, 0.14, -1.5], size: [2.8, 0.28, 1.4] }, // meio-fio de 0,28 m (sobe andando)
   { id: 'crate', center: [3, 0.4, -3], size: [1.2, 0.8, 1.2] }, // caixote de 0,8 m (pular em cima)
   { id: 'platform', center: [-4, 0.6, -5], size: [4, 1.2, 3] }, // plataforma de 1,2 m (alcançável no pulo)
   { id: 'wall', center: [7, 1.2, 4], size: [0.8, 2.4, 6] }, // muro de 2,4 m (bloqueia e desliza)
@@ -86,13 +87,14 @@ const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
 export class WorldSandbox implements Updatable {
   readonly scene = new Scene();
 
-  private readonly orbit = new OrbitCamera();
+  /** Geometria estática primeiro: a câmera usa o mundo de colisão ao ser criada. */
+  private readonly collision = new CollisionWorld({ groundY: 0 });
+  private readonly orbit = new OrbitCamera({ collision: this.collision });
   /** Câmera da cena — exposta para o `main.ts` renderizar. */
   readonly camera = this.orbit.camera;
 
   private readonly playHalfExtent: number;
   private readonly groundSize: number;
-  private readonly collision = new CollisionWorld({ groundY: 0 });
   private readonly solidMeshes = new Map<string, Mesh>();
   private readonly entities: EntityManager;
   private readonly player: Entity;

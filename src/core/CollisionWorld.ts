@@ -116,6 +116,20 @@ export class CollisionWorld {
   }
 
   /**
+   * Distância até o primeiro sólido ao longo de `direction` (normalizada), começando em
+   * `origin`. Os sólidos são "inflados" em `radius` — é o que impede a câmera de colar
+   * na parede. Devolve `maxDistance` quando o caminho está livre.
+   */
+  raycastDistance(origin: Vector3, direction: Vector3, maxDistance: number, radius = 0): number {
+    let closest = maxDistance;
+    for (const box of this.boxes.values()) {
+      const hit = rayBoxEntry(origin, direction, box, radius);
+      if (hit !== null && hit < closest) closest = hit;
+    }
+    return closest;
+  }
+
+  /**
    * Empurra o corpo para fora de qualquer sólido que ele esteja penetrando, movendo
    * **apenas** o eixo indicado (`x` ou `z`) — é o que permite deslizar na parede.
    * Muta `position`. Retorna true se algo foi corrigido.
@@ -146,6 +160,32 @@ export class CollisionWorld {
 
     return touched;
   }
+}
+
+const AXIS_EPSILON = 1e-8;
+
+/**
+ * Entrada do raio na caixa (slabs), com a caixa inflada em `inflate` nos três eixos.
+ * `null` = sem interseção à frente do raio.
+ */
+function rayBoxEntry(origin: Vector3, direction: Vector3, box: SolidBox, inflate: number): number | null {
+  let near = -Number.POSITIVE_INFINITY;
+  let far = Number.POSITIVE_INFINITY;
+
+  const clip = (o: number, d: number, min: number, max: number): boolean => {
+    if (Math.abs(d) < AXIS_EPSILON) return o >= min && o <= max;
+    const t1 = (min - o) / d;
+    const t2 = (max - o) / d;
+    near = Math.max(near, Math.min(t1, t2));
+    far = Math.min(far, Math.max(t1, t2));
+    return near <= far;
+  };
+
+  if (!clip(origin.x, direction.x, box.minX - inflate, box.maxX + inflate)) return null;
+  if (!clip(origin.y, direction.y, box.minY - inflate, box.maxY + inflate)) return null;
+  if (!clip(origin.z, direction.z, box.minZ - inflate, box.maxZ + inflate)) return null;
+
+  return far < 0 ? null : Math.max(near, 0);
 }
 
 /** Sobreposição em X/Z (a coluna vertical é resolvida pelos chamadores). */

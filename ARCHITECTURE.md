@@ -203,6 +203,11 @@ iluminação de arte) **adicionando filhos** à cena.
   atravessar parede com `dt` alto), desliza nas faces e resolve teto. Sem colisão entre corpos.
 - **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal`. `PlayerController`,
   `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
+- **Degrau automático**: `KinematicBody.stepHeight` (padrão 0,3 m). Andando, o corpo sobe blocos baixos
+  (meio-fio, caixa rasa); acima disso (caixote de 0,8 m) continua exigindo pulo.
+- **Câmera**: `OrbitCamera` recebe o `CollisionWorld` e encurta a órbita quando há sólido entre o foco e a
+  câmera (`raycastDistance`, folga de 0,25 m). A posição interpolada também é grampeada, então a câmera
+  não atravessa parede nem em deslocamento rápido. No menu a órbita continua livre (enquadramento fixo).
 - Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
   passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
 - Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
