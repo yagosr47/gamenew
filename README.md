@@ -31,4 +31,26 @@ Para testar a interface de toque no desktop, abra com `?touch` na URL
    git push origin v0.1.0
    ```
 
+## Publicar no Vercel
+
+O `vercel.json` da raiz já fixa o build (`npm run build`) e a saída (`dist/`) — não há nada para
+configurar no painel. Como a saída é estática e usa caminhos relativos, funciona na raiz do domínio
+e em qualquer subpasta.
+
+1. **Uma única vez:** [vercel.com/new](https://vercel.com/new) → **Import Git Repository** →
+   `yagosr47/gamenew` → **Deploy**.
+2. A partir daí **cada branch e cada PR ganham uma URL de preview própria** — dá para testar uma
+   branch sem passar pela `main` (que é o que o GitHub Pages exige).
+3. Produção = `main` (domínio em *Settings → Domains*). Pela CLI, se preferir:
+
+   ```bash
+   npm i -g vercel
+   vercel login
+   vercel          # preview da branch atual
+   vercel --prod   # produção
+   ```
+
+Variáveis opcionais no painel: `VITE_GITHUB_REPO` (padrão `yagosr47/gamenew`) e `VITE_APP_VERSION`
+(aparece no menu).
+
 Antes de contribuir, leia o **[ARCHITECTURE.md](./ARCHITECTURE.md)** — ele define quem pode editar o quê.
