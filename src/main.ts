@@ -40,10 +40,11 @@ function bootstrap(): void {
   const uiRoot = requireElement('#ui-root', HTMLDivElement);
 
   const bus = new EventBus();
-  new PortalUI(uiRoot, bus, {
+  const ui = new PortalUI(uiRoot, bus, {
     title: 'GAMENEW',
     tagline: 'Fundação jogável em 3D — mecânicas, mundo e personagens chegam nas próximas etapas.',
     githubRepo: GITHUB_REPO,
+    playerId: 'player',
   });
 
   const renderer = createRenderer(canvas);
@@ -54,9 +55,11 @@ function bootstrap(): void {
 
   const input = new InputManager(bus);
   const loader = new AssetLoader();
-  new VisualRegistry(bus, loader); // escuta antes do spawn
+  const visuals = new VisualRegistry(bus, loader); // escuta antes do spawn
+  ui.announceAvatar(); // aparência escolhida chega antes do spawn → um único carregamento
   const world = new WorldSandbox(bus, input);
   world.init();
+  void visuals.preloadAvatars(); // deixa a troca no seletor instantânea
 
   const loop = new GameLoop(bus);
   loop.addSystem(world);

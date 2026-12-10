@@ -1,4 +1,4 @@
-import type { EventBus, GameState, UiAction } from '../core/EventBus';
+import type { AvatarVariant, EventBus, GameState, UiAction } from '../core/EventBus';
 
 declare const __APP_VERSION__: string;
 
@@ -7,7 +7,15 @@ export interface PortalConfig {
   tagline: string;
   /** "owner/repo" no GitHub — usado no link de download. */
   githubRepo: string;
+  /** Id da entidade do jogador local (para `avatar:changed`). */
+  playerId: string;
 }
+
+const AVATAR_STORAGE_KEY = 'gamenew.avatar';
+const AVATAR_OPTIONS: ReadonlyArray<{ variant: AvatarVariant; label: string }> = [
+  { variant: 'male', label: 'Masculino' },
+  { variant: 'female', label: 'Feminino' },
+];
 
 type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> };
 type FullscreenElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
@@ -19,6 +27,8 @@ type FullscreenElement = HTMLElement & { webkitRequestFullscreen?: () => Promise
 export class PortalUI {
   private readonly root: HTMLElement;
   private readonly fullscreenButtons: HTMLButtonElement[] = [];
+  private readonly avatarButtons = new Map<AvatarVariant, HTMLButtonElement>();
+  private avatar: AvatarVariant = PortalUI.loadAvatar();
 
   constructor(
     container: HTMLElement,
@@ -33,6 +43,16 @@ export class PortalUI {
     document.addEventListener('webkitfullscreenchange', this.syncFullscreenLabels);
     this.syncFullscreenLabels();
     this.render('menu');
+  }
+
+  /** Avatar escolhido (persistido no navegador). */
+  get avatarVariant(): AvatarVariant {
+    return this.avatar;
+  }
+
+  /** Anuncia a escolha atual — chame antes do spawn do jogador para evitar trocar o modelo duas vezes. */
+  announceAvatar(): void {
+    this.bus.emit('avatar:changed', { id: this.config.playerId, variant: this.avatar });
   }
 
   get releasesUrl(): string {
@@ -75,6 +95,34 @@ export class PortalUI {
     focusTarget?.focus({ preventScroll: true });
   }
 
+  private static loadAvatar(): AvatarVariant {
+    try {
+      const saved = localStorage.getItem(AVATAR_STORAGE_KEY);
+      if (saved === 'male' || saved === 'female') return saved;
+    } catch {
+      /* armazenamento indisponível (modo privado, file://) */
+    }
+    return 'male';
+  }
+
+  private selectAvatar(variant: AvatarVariant): void {
+    if (variant === this.avatar) return;
+    this.avatar = variant;
+    try {
+      localStorage.setItem(AVATAR_STORAGE_KEY, variant);
+    } catch {
+      /* ignora */
+    }
+    this.syncAvatarButtons();
+    this.announceAvatar();
+  }
+
+  private syncAvatarButtons(): void {
+    for (const [variant, button] of this.avatarButtons) {
+      button.setAttribute('aria-checked', String(variant === this.avatar));
+    }
+  }
+
   private request(action: UiAction): void {
     this.bus.emit('ui:request', { action });
   }
@@ -110,7 +158,17 @@ export class PortalUI {
     download.append(svg(ICON.download), el('span', {}, ['Baixar Jogo (.zip)']));
 
     const actions = el('div', { class: 'actions' }, [play, this.fullscreenButton('btn btn--ghost'), download]);
-    menu.append(brand, actions, controlsLegend());
+    const picker = el('div', { class: 'avatar-picker', role: 'radiogroup', 'aria-label': 'Personagem' });
+    picker.append(el('span', { class: 'avatar-picker__label' }, ['Personagem']));
+    for (const { variant, label } of AVATAR_OPTIONS) {
+      const option = el('button', { class: 'avatar-option', type: 'button', role: 'radio' }, [label]);
+      option.addEventListener('click', () => this.selectAvatar(variant));
+      this.avatarButtons.set(variant, option);
+      picker.append(option);
+    }
+    this.syncAvatarButtons();
+
+    menu.append(brand, actions, picker, controlsLegend());
 
     /* Pausa */
     const pause = el('section', { class: 'screen screen--pause', 'data-screen': 'paused', 'aria-label': 'Jogo pausado' });

@@ -88,6 +88,7 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `entity:state` | `{ id, state, previous }` (`'idle' \| 'walk' \| 'jump' \| 'fall'`) | core | graphics (animações) |
 | `entity:jumped` | `{ id }` | core | graphics (VFX/SFX) |
 | `entity:landed` | `{ id, impactSpeed }` | core | graphics (poeira, shake) |
+| `avatar:changed` | `{ id, variant: 'male' \| 'female' }` — pode chegar **antes** do spawn | ui | graphics (troca o modelo) |
 
 **Regras de evolução**
 
@@ -138,8 +139,8 @@ Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_M
 
 | Item | Regra |
 |---|---|
-| Fonte | `.blend` em `art/` (ex.: `art/avatar_base.blend`). Nunca em `public/`. |
-| Saída | `.glb` em `public/models/` (ex.: `public/models/avatar.glb`). |
+| Fonte | `.blend` em `art/` (ex.: `art/avatars.blend`), de preferência gerado por script versionado (`art/build_avatars.py`, `art/animate_avatars.py`). Nunca em `public/`. |
+| Saída | `.glb` em `public/models/` (ex.: `public/models/avatar_male.glb`). |
 | Escala | 1 unidade = 1 m; transformações aplicadas (`Ctrl+A → All Transforms`). |
 | Orientação | Personagem olha para **−Y** no Blender, em pé em +Z. O exportador converte para +Y up / frente +Z. |
 | Origem | Nos pés, centralizada (ponto mais baixo em Z = 0). |
@@ -147,7 +148,14 @@ Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_M
 | Esqueleto padrão | `root` → `hips` → `spine` → `head`; `upper_arm.L/R` → `forearm.L/R`; `thigh.L/R` → `shin.L/R`. **Todos os personagens humanoides da plataforma usam estes nomes**, para reaproveitar as animações. |
 | Animações | Uma *Action* por clipe, cada uma numa trilha NLA com o mesmo nome do clipe. Loops com 1º e último quadro iguais. 30 fps. |
 | Exportação | glTF Binary · *Selected Objects* · *Active Scene* · *+Y Up* · *Apply Modifiers* · Animation mode **NLA Tracks** · sem câmeras/luzes. |
-| Orçamento | Avatar ≤ 15 mil triângulos (o atual tem ~6,7 mil), ≤ 5 materiais, ≤ 400 KB. |
+| Orçamento | Avatar ≤ 15 mil triângulos (atuais: ~13 mil e ~14 mil), ≤ 24 materiais, ≤ 800 KB. Meta futura: atlas de textura para reduzir materiais. |
+
+### 6.2 Avatares padrão da plataforma
+
+- Duas variações: **masculino** (`avatar_male.glb`, boné com aba para trás) e **feminino** (`avatar_female.glb`, aba para frente e rabo de cavalo).
+  Mesmo esqueleto, mesmas animações, mesma altura (~1,65 m com o boné).
+- O jogador escolhe no portal; a escolha fica salva no navegador e chega ao graphics via `avatar:changed`.
+- Registro em `AVATAR_MANIFEST` (`src/graphics/VisualRegistry.ts`). Novas variações = novo `.glb` com o esqueleto padrão + nova entrada lá + novo valor em `AvatarVariant`.
 
 ---
 

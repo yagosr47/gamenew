@@ -17,6 +17,9 @@ export type EntityKind = 'player';
 /** Estados de locomoção. Mapeados 1:1 para clipes de animação em `src/graphics/`. */
 export type LocomotionState = 'idle' | 'walk' | 'jump' | 'fall';
 
+/** Variação do avatar padrão da plataforma. */
+export type AvatarVariant = 'male' | 'female';
+
 /** Estado macro da aplicação. */
 export type GameState = 'menu' | 'playing' | 'paused';
 
@@ -57,6 +60,9 @@ export interface GameEvents {
   'entity:state': { id: string; state: LocomotionState; previous: LocomotionState };
   'entity:jumped': { id: string };
   'entity:landed': { id: string; impactSpeed: number };
+
+  // Aparência (escolhida na UI, aplicada pelo graphics; pode chegar antes do spawn)
+  'avatar:changed': { id: string; variant: AvatarVariant };
 }
 
 /* ------------------------------------------------------------------ */
