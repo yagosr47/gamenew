@@ -14,6 +14,7 @@ import {
 } from 'three';
 import type { Object3D } from 'three';
 import { CollisionWorld } from './CollisionWorld';
+import type { SolidMotion } from './CollisionWorld';
 import { Entity } from './Entity';
 import type { EventBus } from './EventBus';
 import { EntityManager } from './EntityManager';
@@ -34,6 +35,8 @@ export interface SolidBlockOptions {
   id?: string;
   /** Cria a malha `debug:` correspondente. Padrão: true. */
   debugMesh?: boolean;
+  /** Faz o bloco oscilar (plataforma móvel/elevador); quem estiver em cima é carregado. */
+  motion?: SolidMotion;
 }
 
 export interface WorldSandboxOptions {
@@ -70,6 +73,8 @@ const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
   { id: 'platform', center: [-4, 0.6, -5], size: [4, 1.2, 3] }, // plataforma de 1,2 m (alcançável no pulo)
   { id: 'wall', center: [7, 1.2, 4], size: [0.8, 2.4, 6] }, // muro de 2,4 m (bloqueia e desliza)
   { id: 'tower', center: [-8, 1.6, 6], size: [3, 3.2, 3] }, // torre (obstáculo alto)
+  { id: 'lift', center: [12, 1.2, -6], size: [2, 0.4, 2], motion: { axis: 'y', amplitude: 1, speed: 0.9 } }, // elevador 0,2–2,2 m
+  { id: 'slider', center: [12, 0.5, 6], size: [2.4, 0.4, 1.6], motion: { axis: 'x', amplitude: 3, speed: 0.7 } }, // esteira 9–15 m
 ];
 
 /**
@@ -96,6 +101,8 @@ export class WorldSandbox implements Updatable {
   private readonly playHalfExtent: number;
   private readonly groundSize: number;
   private readonly solidMeshes = new Map<string, Mesh>();
+  /** Blocos com `motion`: a malha precisa acompanhar a colisão a cada quadro. */
+  private readonly movingSolidIds = new Set<string>();
   private readonly entities: EntityManager;
   private readonly player: Entity;
   private readonly playerController: PlayerController;
@@ -142,13 +149,20 @@ export class WorldSandbox implements Updatable {
    * `debug:solid-<id>` que o graphics pode esconder quando houver arte própria.
    */
   addSolidBlock(options: SolidBlockOptions): string {
-    const id = this.collision.addBox({ center: options.center, size: options.size, id: options.id });
+    const id = this.collision.addBox({
+      center: options.center,
+      size: options.size,
+      id: options.id,
+      motion: options.motion,
+    });
+    if (options.motion) this.movingSolidIds.add(id);
     if (options.debugMesh !== false) this.addSolidMesh(id, options.center, options.size);
     return id;
   }
 
   /** Remove colisão e malha provisória do bloco. */
   removeSolidBlock(id: string): boolean {
+    this.movingSolidIds.delete(id);
     const mesh = this.solidMeshes.get(id);
     if (mesh) {
       mesh.removeFromParent();
@@ -195,6 +209,10 @@ export class WorldSandbox implements Updatable {
   }
 
   update(dt: number, elapsed: number): void {
+    // 1) plataformas móveis andam primeiro; o delta delas carrega quem está apoiado.
+    this.collision.update(elapsed);
+    this.syncMovingSolidMeshes();
+    // 2) corpos (o jogador consome o delta no início do próprio passo).
     this.playerController.update(dt);
 
     // Arraste/zoom (só em jogo: no menu a órbita é automática).
@@ -303,6 +321,16 @@ export class WorldSandbox implements Updatable {
     }
     this.markDebug(posts, 'posts');
     this.scene.add(posts);
+  }
+
+  /** Mantém as malhas `debug:solid-*` das plataformas móveis na posição da colisão. */
+  private syncMovingSolidMeshes(): void {
+    for (const id of this.movingSolidIds) {
+      const mesh = this.solidMeshes.get(id);
+      const box = this.collision.boxById(id);
+      if (!mesh || !box) continue;
+      mesh.position.set((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, (box.minZ + box.maxZ) / 2);
+    }
   }
 
   private addSolidMesh(id: string, center: readonly [number, number, number], size: readonly [number, number, number]): void {

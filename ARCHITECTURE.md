@@ -150,7 +150,7 @@ iluminação de arte) **adicionando filhos** à cena.
 | Nós provisórios | Objetos de ambiente do core marcados com `name` começando em `debug:` **e** `userData.replaceable === true` (ex.: `debug:ground`, `debug:grid`, `debug:posts`) podem ser escondidos/removidos pelo `GFX` ao colocar a arte real. |
 | Luzes | `HemisphereLight`, luz-chave (com sombra), preenchimento e contraluz são **do core** (garantem legibilidade do avatar). O `GFX` pode adicionar luzes de arte, mas não deve apagar as do core sem avisar o `MEC`. |
 | Câmera e render | Câmera, renderer e loop continuam no core/`main.ts`. O `GFX` não cria câmera nem renderer. |
-| Sólidos (colisão) | Blocos AABB são **do core** (`CollisionWorld`). `WorldSandbox.addSolidBlock({ center, size, id? })` cria colisão + malha `debug:solid-<id>`; `removeSolidBlock(id)` remove as duas. O `GFX` pode esconder a malha (`debug:`), mas a colisão continua valendo. |
+| Sólidos (colisão) | Blocos AABB são **do core** (`CollisionWorld`). `WorldSandbox.addSolidBlock({ center, size, id?, motion? })` cria colisão + malha `debug:solid-<id>`; `removeSolidBlock(id)` remove as duas. O `GFX` pode esconder a malha (`debug:`), mas a colisão continua valendo. Com `motion`, o bloco vira plataforma móvel (ver §7). |
 
 ---
 
@@ -201,15 +201,28 @@ iluminação de arte) **adicionando filhos** à cena.
 - **Colisão (Fase 0)**: piso infinito + blocos AABB de `CollisionWorld`. O corpo é um prisma
   (raio em X/Z, altura em Y); o movimento horizontal vai em sub-passos de ≤ meio raio (nada de
   atravessar parede com `dt` alto), desliza nas faces e resolve teto. Sem colisão entre corpos.
-- **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal`. `PlayerController`,
-  `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
+- **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal` — inclusive a carona em
+  sólido móvel, que vira velocidade de plataforma (`KinematicCharacterController`) em vez de delta
+  somado à mão. `PlayerController`, `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
 - **Degrau automático**: `KinematicBody.stepHeight` (padrão 0,3 m). Andando, o corpo sobe blocos baixos
   (meio-fio, caixa rasa); acima disso (caixote de 0,8 m) continua exigindo pulo.
 - **Câmera**: `OrbitCamera` recebe o `CollisionWorld` e encurta a órbita quando há sólido entre o foco e a
   câmera (`raycastDistance`, folga de 0,25 m). A posição interpolada também é grampeada, então a câmera
-  não atravessa parede nem em deslocamento rápido. No menu a órbita continua livre (enquadramento fixo).
+  não atravessa parede nem em deslocamento rápido. A prioridade é **nunca entrar no sólido**: se o
+  obstáculo está mais perto que a distância confortável, a câmera cola no avatar (mínimo `0.15 m`) em vez
+  de ficar dentro da parede. No menu a órbita continua livre (enquadramento fixo).
 - Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
   passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
+- **Sólidos móveis (plataformas/elevadores)**: `SolidBox.motion` = `{ axis: 'x' | 'y' | 'z', amplitude,
+  speed, phase? }` desloca o bloco de `amplitude * sin(speed * elapsed + phase)` em torno do centro
+  original. `CollisionWorld.update(elapsed)` recalcula centro, `min/max` e grava em cada bloco o `delta`
+  do último quadro. Quem está **apoiado** naquele bloco (`KinematicBody.supportId`, definido pela mesma
+  checagem que dá `grounded`) recebe `carriedDelta(id)` no início do `step()`, antes da gravidade e da
+  integração — por isso o pé acompanha o topo exato, sem afundar subindo nem flutuar descendo. Sair da
+  borda zera `supportId` e o corpo cai normalmente.
+- **Ordem no `WorldSandbox.update`**: `collisionWorld.update(elapsed)` → `syncMovingSolidMeshes()` →
+  `PlayerController`s → câmera. A colisão anda antes de qualquer corpo, e a malha `debug:` é copiada do
+  AABB depois do update (a malha nunca é fonte de verdade).
 - Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
 - Controladores de entidade (ex.: `PlayerController`) também são `Updatable`, mas **não** entram no loop:
   o `WorldSandbox` os chama na ordem certa (entidades → câmera) dentro do seu próprio `update`.

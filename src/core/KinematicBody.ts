@@ -32,8 +32,9 @@ const SUBSTEP_FACTOR = 0.5;
 
 /**
  * Corpo cinemático: guarda velocidade, resolve gravidade, apoio e colisão com o
- * `CollisionWorld` (piso + blocos AABB). Sem colisão entre corpos e sem inércia angular —
- * a física da Fase 0, suficiente para andar, pular e subir em plataformas.
+ * `CollisionWorld` (piso + blocos AABB, inclusive móveis). Sem colisão entre corpos e sem
+ * inércia angular — a física da Fase 0, suficiente para andar, pular, subir degraus e
+ * pegar elevador.
  *
  * **Ponto de troca para o Rapier**: só o miolo de {@link step} (+ `moveHorizontal`).
  * A API (`steer`/`jump`/`step`/`grounded`) e os consumidores (`PlayerController`,
@@ -51,6 +52,8 @@ export class KinematicBody {
   readonly height: number;
   readonly stepHeight: number;
   grounded = true;
+  /** Sólido sob os pés no último passo (null = piso). Permite carregar em plataformas. */
+  supportId: string | null = null;
 
   constructor(options: KinematicBodyOptions) {
     this.position = options.position;
@@ -89,6 +92,16 @@ export class KinematicBody {
    * `collision` é opcional: sem ele o corpo usa só o piso plano (`groundY`) e os limites.
    */
   step(dt: number, gravity: number, collision?: CollisionWorld): Landing | null {
+    // Plataforma móvel carrega quem está apoiado nela (antes de qualquer integração).
+    if (collision) {
+      const carried = collision.carriedDelta(this.supportId);
+      if (carried) {
+        this.position.x += carried.x;
+        this.position.y += carried.y;
+        this.position.z += carried.z;
+      }
+    }
+
     this.velocity.y -= gravity * dt;
 
     this.moveHorizontal(dt, collision);
@@ -106,9 +119,10 @@ export class KinematicBody {
     }
 
     // Apoio: topo mais alto abaixo dos pés (antes de cair) ou o piso do mundo.
-    const support = collision
-      ? collision.supportHeight(this.position.x, this.position.z, this.radius, previousFeet + GROUND_SNAP)
-      : this.groundY;
+    const supportInfo = collision
+      ? collision.support(this.position.x, this.position.z, this.radius, previousFeet + GROUND_SNAP)
+      : { height: this.groundY, id: null };
+    const { height: support } = supportInfo;
 
     let landing: Landing | null = null;
     if (this.velocity.y <= 0 && this.position.y <= support + GROUND_SNAP) {
@@ -116,8 +130,10 @@ export class KinematicBody {
       this.position.y = support;
       this.velocity.y = 0;
       this.grounded = true;
+      this.supportId = supportInfo.id;
     } else {
       this.grounded = false;
+      this.supportId = null;
     }
 
     if (Number.isFinite(this.bounds)) {
@@ -133,6 +149,7 @@ export class KinematicBody {
     this.velocity.set(0, 0, 0);
     this.position.y = this.groundY;
     this.grounded = true;
+    this.supportId = null;
   }
 
   /**

@@ -11,18 +11,57 @@ export interface SolidBox {
   readonly maxZ: number;
 }
 
+/** Vai-e-vem senoidal de um bloco (plataforma móvel / elevador). */
+export interface SolidMotion {
+  /** Eixo do movimento. */
+  axis: 'x' | 'y' | 'z';
+  /** Deslocamento máximo em torno do centro (m). */
+  amplitude: number;
+  /** Frequência angular (rad/s). */
+  speed: number;
+  /** Fase inicial (rad) — dessincroniza plataformas. Padrão: 0. */
+  phase?: number;
+}
+
+/** Deslocamento de um sólido no quadro (`0` quando parado). */
+export interface SolidDelta {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
 export interface SolidBoxOptions {
-  /** Centro do bloco (m, mundo). */
+  /** Centro do bloco (m, mundo) — centro da oscilação, quando houver `motion`. */
   center: readonly [number, number, number];
   /** Tamanho total do bloco (m) — precisa ser positivo nos três eixos. */
   size: readonly [number, number, number];
   /** Id legível opcional (padrão: `solid-<n>`). Útil para remover depois. */
   id?: string;
+  /** Faz o bloco oscilar. Quem estiver apoiado é carregado (ver `KinematicBody`). */
+  motion?: SolidMotion;
 }
 
 export interface CollisionWorldOptions {
   /** Altura do piso infinito (m). Padrão: 0. */
   groundY?: number;
+}
+
+/** Estado interno de um sólido (mutable; exposto como `SolidBox` somente leitura). */
+interface SolidBoxState extends SolidBox {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly centerZ: number;
+  readonly halfX: number;
+  readonly halfY: number;
+  readonly halfZ: number;
+  readonly motion: { axis: 'x' | 'y' | 'z'; amplitude: number; speed: number; phase: number } | null;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  readonly delta: { x: number; y: number; z: number };
 }
 
 /** Folga para não considerar "encostado" como "penetrado". */
@@ -41,7 +80,7 @@ const MAX_PUSH_PASSES = 4;
  */
 export class CollisionWorld {
   readonly groundY: number;
-  private readonly boxes = new Map<string, SolidBox>();
+  private readonly boxes = new Map<string, SolidBoxState>();
   private nextId = 1;
 
   constructor(options: CollisionWorldOptions = {}) {
@@ -65,19 +104,78 @@ export class CollisionWorld {
       throw new Error('[CollisionWorld] `size` precisa ser positivo nos três eixos.');
     }
 
+    const motion = options.motion
+      ? { ...options.motion, phase: options.motion.phase ?? 0, amplitude: Math.abs(options.motion.amplitude) }
+      : null;
+    if (motion && motion.speed <= 0) {
+      throw new Error('[CollisionWorld] `motion.speed` precisa ser positivo.');
+    }
+
     const id = options.id ?? `solid-${this.nextId++}`;
     if (this.boxes.has(id)) throw new Error(`[CollisionWorld] Já existe um sólido com id "${id}".`);
 
     this.boxes.set(id, {
       id,
+      centerX: cx,
+      centerY: cy,
+      centerZ: cz,
+      halfX: sx / 2,
+      halfY: sy / 2,
+      halfZ: sz / 2,
+      motion,
       minX: cx - sx / 2,
       maxX: cx + sx / 2,
       minY: cy - sy / 2,
       maxY: cy + sy / 2,
       minZ: cz - sz / 2,
       maxZ: cz + sz / 2,
+      delta: { x: 0, y: 0, z: 0 },
     });
     return id;
+  }
+
+  /** Consulta um bloco pelo id (para sincronizar malha, câmera ou IA). */
+  boxById(id: string): SolidBox | undefined {
+    return this.boxes.get(id);
+  }
+
+  /**
+   * Avança as plataformas móveis até `elapsed` (s de simulação) e registra o quanto cada
+   * uma andou neste quadro — é esse delta que carrega quem está apoiado.
+   * Chame **antes** de mover os corpos.
+   */
+  update(elapsed: number): void {
+    for (const box of this.boxes.values()) {
+      box.delta.x = 0;
+      box.delta.y = 0;
+      box.delta.z = 0;
+
+      const motion = box.motion;
+      if (!motion) continue;
+
+      const offset = Math.sin(elapsed * motion.speed + motion.phase) * motion.amplitude;
+      const cx = box.centerX + (motion.axis === 'x' ? offset : 0);
+      const cy = box.centerY + (motion.axis === 'y' ? offset : 0);
+      const cz = box.centerZ + (motion.axis === 'z' ? offset : 0);
+
+      box.delta.x = cx - (box.minX + box.maxX) / 2;
+      box.delta.y = cy - (box.minY + box.maxY) / 2;
+      box.delta.z = cz - (box.minZ + box.maxZ) / 2;
+
+      box.minX = cx - box.halfX;
+      box.maxX = cx + box.halfX;
+      box.minY = cy - box.halfY;
+      box.maxY = cy + box.halfY;
+      box.minZ = cz - box.halfZ;
+      box.maxZ = cz + box.halfZ;
+    }
+  }
+
+  /** Quanto o sólido andou neste quadro (null se não existe). */
+  carriedDelta(id: string | null): SolidDelta | null {
+    if (!id) return null;
+    const box = this.boxes.get(id);
+    return box ? box.delta : null;
   }
 
   removeBox(id: string): boolean {
@@ -94,12 +192,24 @@ export class CollisionWorld {
    * da integração + folga). Nunca abaixo do piso.
    */
   supportHeight(x: number, z: number, radius: number, maxTopY: number): number {
-    let support = this.groundY;
+    return this.support(x, z, radius, maxTopY).height;
+  }
+
+  /**
+   * Como `supportHeight`, mas devolve também o id do sólido que apoia (`null` = piso).
+   * É esse id que permite carregar o corpo quando a plataforma se move.
+   */
+  support(x: number, z: number, radius: number, maxTopY: number): { height: number; id: string | null } {
+    let height = this.groundY;
+    let id: string | null = null;
     for (const box of this.boxes.values()) {
       if (!overlapsColumn(box, x, z, radius)) continue;
-      if (box.maxY <= maxTopY && box.maxY > support) support = box.maxY;
+      if (box.maxY <= maxTopY && box.maxY > height) {
+        height = box.maxY;
+        id = box.id;
+      }
     }
-    return support;
+    return { height, id };
   }
 
   /**

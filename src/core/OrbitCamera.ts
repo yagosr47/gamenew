@@ -59,8 +59,11 @@ type ResolvedOptions = { [K in keyof typeof DEFAULTS]: number };
 const MIN_CAMERA_HEIGHT = 0.45;
 /** Folga da câmera contra os sólidos (m): o raio é inflado nesse valor. */
 const CAMERA_CLEARANCE = 0.25;
-/** Distância mínima ao ponto observado quando há obstáculo colado (m). */
-const MIN_OBSTACLE_DISTANCE = 0.9;
+/**
+ * Distância mínima ao foco quando há obstáculo colado (m). É menor que a folga de propósito:
+ * ficar perto do avatar incomoda, ficar **dentro** da parede quebra a leitura da cena.
+ */
+const MIN_OBSTACLE_GAP = 0.15;
 
 /**
  * Câmera de terceira pessoa: orbita o jogador em torno de si.
@@ -206,10 +209,11 @@ export class OrbitCamera {
     if (distance < 1e-4) return;
 
     this.cameraDirection.divideScalar(distance);
+    // O raio vai inflado: `free` já é a distância até a folga, não até a face do sólido.
     const free = collision.raycastDistance(origin, this.cameraDirection, distance, CAMERA_CLEARANCE);
     if (free >= distance) return;
 
-    const safe = Math.max(free - CAMERA_CLEARANCE, MIN_OBSTACLE_DISTANCE);
+    const safe = Math.max(free, MIN_OBSTACLE_GAP);
     point.copy(origin).addScaledVector(this.cameraDirection, Math.min(safe, distance));
   }
 
