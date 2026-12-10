@@ -156,6 +156,20 @@ export class KinematicBody {
    * Move X/Z em sub-passos (≤ meio raio cada) e desliza nos sólidos.
    * Sem sub-passos, um corpo rápido atravessaria paredes finas.
    */
+  /**
+   * Movimento **plano**: sem pulo, sem gravidade, sem queda. É o modo dos jogos que não têm
+   * física de plataforma (arena 3v3): o corpo desliza nas paredes com a mesma resolução do
+   * `step`, mantém os pés na altura atual e fica sempre apoiado.
+   *
+   * Use `step` quando houver pulo/gravidade; use este quando o chão for o plano do jogo.
+   */
+  slideOnPlane(dt: number, collision?: CollisionWorld): void {
+    this.moveHorizontal(dt, collision);
+    this.velocity.y = 0;
+    this.grounded = true;
+    this.supportId = null;
+  }
+
   private moveHorizontal(dt: number, collision?: CollisionWorld): void {
     const dx = this.velocity.x * dt;
     const dz = this.velocity.z * dt;

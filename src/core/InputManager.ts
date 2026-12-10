@@ -52,6 +52,10 @@ const GAMEPLAY_CODES: ReadonlySet<string> = new Set(
 
 const PAUSE_CODES: ReadonlySet<string> = new Set(KEY_BINDINGS.pause);
 const JUMP_CODES: ReadonlySet<string> = new Set(KEY_BINDINGS.jump);
+/** Teclas que também disparam tiro no jogo de arena (além do clique/toque). */
+const ATTACK_CODES: ReadonlySet<string> = new Set(['KeyF', 'Enter']);
+/** Movimento máximo (px) que ainda conta como clique e não como arraste de câmera. */
+const CLICK_SLOP = 8;
 
 /**
  * Fonte única de entrada do gameplay.
@@ -85,6 +89,10 @@ export class InputManager {
 
   private enabled = false;
   private jumpQueued = false;
+  /** Tiro enfileirado (edge-triggered) — consumido pelo jogo de arena. */
+  private attackQueued = false;
+  /** Onde e quando o ponteiro desceu, para separar clique (tiro) de arraste (câmera). */
+  private pressStart: { x: number; y: number } | null = null;
 
   constructor(
     private readonly bus: EventBus,
@@ -110,6 +118,7 @@ export class InputManager {
     this.unsubscribers.push(
       bus.on('input:move', (axis) => this.setVirtualMove(axis.x, axis.y)),
       bus.on('input:jump-request', () => this.requestJump()),
+      bus.on('input:attack-request', () => this.requestAttack()),
     );
   }
 
@@ -150,6 +159,16 @@ export class InputManager {
   consumeJump(): boolean {
     const queued = this.jumpQueued;
     this.jumpQueued = false;
+    return queued;
+  }
+
+  /**
+   * Tiro: `true` uma única vez por pedido (clique/toque curto, tecla F/Enter ou botão
+   * de toque da HUD). Vale só para o jogo de arena; o mundo livre ignora.
+   */
+  consumeAttack(): boolean {
+    const queued = this.attackQueued;
+    this.attackQueued = false;
     return queued;
   }
 
@@ -206,6 +225,7 @@ export class InputManager {
     this.pressed.add(event.code);
 
     if (JUMP_CODES.has(event.code) && !event.repeat) this.queueJump();
+    else if (ATTACK_CODES.has(event.code) && !event.repeat) this.queueAttack();
   };
 
   private readonly onKeyUp = (event: KeyboardEvent): void => {
@@ -231,6 +251,16 @@ export class InputManager {
     this.queueJump();
   }
 
+  private requestAttack(): void {
+    if (!this.enabled) return;
+    this.queueAttack();
+  }
+
+  /** Ponto único de disparo do tiro (clique, tecla e toque passam por aqui). */
+  private queueAttack(): void {
+    this.attackQueued = true;
+  }
+
   /** Ponto único de disparo do pulo (teclado e toque passam por aqui). */
   private queueJump(): void {
     this.jumpQueued = true;
@@ -246,6 +276,7 @@ export class InputManager {
     if (this.lookPointers.has(event.pointerId)) return;
 
     this.lookPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (this.lookPointers.size === 1) this.pressStart = { x: event.clientX, y: event.clientY };
     surface.setPointerCapture(event.pointerId);
 
     // Dois dedos = pinça (zoom); a órbita fica pausada enquanto durar.
@@ -279,7 +310,15 @@ export class InputManager {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    const start = this.pressStart;
+    this.pressStart = null;
     if (!this.lookPointers.delete(event.pointerId)) return;
+
+    // Clique/toque praticamente sem arraste = tiro (arraste continua sendo câmera).
+    if (this.enabled && start && this.lookPointers.size === 0) {
+      const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (moved <= CLICK_SLOP) this.queueAttack();
+    }
     const surface = this.lookSurface;
     if (surface?.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
 
@@ -318,6 +357,8 @@ export class InputManager {
   private readonly reset = (): void => {
     this.pressed.clear();
     this.jumpQueued = false;
+    this.attackQueued = false;
+    this.pressStart = null;
     this.virtualAxis = { x: 0, y: 0 };
     this.lookDelta.yaw = 0;
     this.lookDelta.pitch = 0;

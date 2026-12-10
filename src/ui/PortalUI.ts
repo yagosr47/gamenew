@@ -1,4 +1,8 @@
 import type { AvatarVariant, EventBus, GameState, UiAction } from '../core/EventBus';
+import type { BrawlerDefinition } from '../core/game/Brawlers';
+import { buildCatalog } from './CatalogUI';
+import type { CatalogEntry } from './CatalogUI';
+import { GameUI } from './GameUI';
 import { TouchControls } from './TouchControls';
 
 declare const __APP_VERSION__: string;
@@ -10,7 +14,34 @@ export interface PortalConfig {
   githubRepo: string;
   /** Id da entidade do jogador local (para `avatar:changed`). */
   playerId: string;
+  /** Elenco do BRIGA, vindo do core (a UI não importa valores do core). */
+  brawlers: readonly BrawlerDefinition[];
 }
+
+/** Catálogo da plataforma. Só `briga` está disponível nesta fase. */
+const CATALOG: readonly CatalogEntry[] = [
+  {
+    id: 'briga',
+    title: 'BRIGA',
+    tagline: '3v3 na arena: dois bots do seu lado, três do outro. Primeiro a 15 abates leva.',
+    status: 'ready',
+    tags: ['3v3', 'arena', 'tiro', 'bots'],
+  },
+  {
+    id: 'corrida',
+    title: 'CORRIDA',
+    tagline: 'Percurso de plataformas com elevador e ponte estreita.',
+    status: 'soon',
+    tags: ['plataforma', 'tempo'],
+  },
+  {
+    id: 'ilha',
+    title: 'ILHA',
+    tagline: 'Coleta e sobrevivência com o mesmo motor de mundo.',
+    status: 'soon',
+    tags: ['coleta', 'livre'],
+  },
+];
 
 const AVATAR_STORAGE_KEY = 'gamenew.avatar';
 const AVATAR_OPTIONS: ReadonlyArray<{ variant: AvatarVariant; label: string }> = [
@@ -32,12 +63,19 @@ export class PortalUI {
   private avatar: AvatarVariant = PortalUI.loadAvatar();
   /** Joystick + pulo em telas de toque (`null` em desktop). Visível só em `playing`. */
   readonly touchControls: TouchControls | null;
+  /** Telas do jogo (menu do BRIGA, HUD da partida e resultados). */
+  readonly gameUI: GameUI;
 
   constructor(
     container: HTMLElement,
     private readonly bus: EventBus,
     private readonly config: PortalConfig,
   ) {
+    this.gameUI = new GameUI(bus, config.brawlers, {
+      onBattle: () => this.request('play'),
+      onExit: () => this.request('menu'),
+      onRematch: () => this.request('play'),
+    });
     this.root = this.build();
     container.replaceChildren(this.root);
     this.touchControls = TouchControls.isSupported() ? new TouchControls(this.root, bus) : null;
@@ -165,17 +203,16 @@ export class PortalUI {
       el('h1', { class: 'title' }, [title]),
       el('p', { class: 'tagline' }, [tagline]),
     ]);
-    const play = this.button('Jogar Agora', 'btn btn--primary', () => this.request('play'), ICON.play);
-    play.dataset.autofocus = '';
     const download = el('a', {
       class: 'btn btn--ghost',
       href: this.releasesUrl,
       target: '_blank',
       rel: 'noopener noreferrer',
     });
-    download.append(svg(ICON.download), el('span', {}, ['Baixar Jogo (.zip)']));
+    download.append(svg(ICON.download), el('span', {}, ['Baixar (.zip)']));
 
-    const actions = el('div', { class: 'actions' }, [play, this.fullscreenButton('btn btn--ghost'), download]);
+    const actions = el('div', { class: 'actions' }, [this.fullscreenButton('btn btn--ghost'), download]);
+    const catalog = buildCatalog(CATALOG, () => this.request('open-game'));
     const picker = el('div', { class: 'avatar-picker', role: 'radiogroup', 'aria-label': 'Personagem' });
     picker.append(el('span', { class: 'avatar-picker__label' }, ['Personagem']));
     for (const { variant, label } of AVATAR_OPTIONS) {
@@ -186,7 +223,7 @@ export class PortalUI {
     }
     this.syncAvatarButtons();
 
-    menu.append(brand, actions, picker, controlsLegend());
+    menu.append(brand, catalog, actions, picker, controlsLegend());
 
     /* Pausa */
     const pause = el('section', { class: 'screen screen--pause', 'data-screen': 'paused', 'aria-label': 'Jogo pausado' });
@@ -204,18 +241,13 @@ export class PortalUI {
       ]),
     );
 
-    /* HUD */
-    const hud = el('div', { class: 'hud', 'data-screen': 'playing', 'aria-hidden': 'true' }, [
-      el('div', { class: 'hud-chip' }, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), ' mover']),
-      el('div', { class: 'hud-chip' }, [kbd('Espaço'), ' pular']),
-      el('div', { class: 'hud-chip' }, ['arraste para girar · roda para zoom']),
-      el('div', { class: 'hud-chip' }, [kbd('ESC'), ' pausar']),
-    ]);
+    /* HUD da partida (o catálogo não tem HUD) */
+    const hud = this.gameUI.hud;
     const pauseButton = this.button('Pausar', 'hud-pause', () => this.request('pause'), ICON.pause);
     pauseButton.setAttribute('aria-label', 'Pausar');
     pauseButton.dataset.screen = 'playing';
 
-    root.append(menu, pause, hud, pauseButton);
+    root.append(menu, this.gameUI.menu, pause, this.gameUI.results, hud, pauseButton);
     return root;
   }
 

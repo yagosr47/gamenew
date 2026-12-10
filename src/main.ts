@@ -1,13 +1,20 @@
 /**
  * Composition root — cria e conecta os módulos. Não contém regras de jogo.
  * Fluxo: UI pede ação (ui:request) → main troca o estado → emite game:state.
+ *
+ * Sessões: o **hub** (`WorldSandbox`) fica de fundo no catálogo/menu do jogo; a **partida**
+ * (`Match`) entra no lugar dele enquanto o jogo roda. Só uma sessão é renderizada e
+ * atualizada por vez — as duas usam o mesmo `EventBus`, `InputManager` e `GameLoop`.
  */
 import './style.css';
 import { ACESFilmicToneMapping, PCFShadowMap, SRGBColorSpace, WebGLRenderer } from 'three';
+import type { PerspectiveCamera, Scene } from 'three';
 import { EventBus, type GameState } from './core/EventBus';
 import { GameLoop } from './core/GameLoop';
 import { InputManager } from './core/InputManager';
 import { WorldSandbox } from './core/WorldSandbox';
+import { BRAWLERS } from './core/game/Brawlers';
+import { Match, MATCH_PLAYER_ID } from './core/game/Match';
 import { AssetLoader } from './graphics/AssetLoader';
 import { VisualRegistry } from './graphics/VisualRegistry';
 import { PortalUI } from './ui/PortalUI';
@@ -42,9 +49,10 @@ function bootstrap(): void {
   const bus = new EventBus();
   const ui = new PortalUI(uiRoot, bus, {
     title: 'GAMENEW',
-    tagline: 'Fundação jogável em 3D — mecânicas, mundo e personagens chegam nas próximas etapas.',
+    tagline: 'Plataforma de jogos 3D no navegador. Um catálogo, um motor, várias ideias.',
     githubRepo: GITHUB_REPO,
     playerId: 'player',
+    brawlers: BRAWLERS,
   });
 
   const renderer = createRenderer(canvas);
@@ -57,13 +65,42 @@ function bootstrap(): void {
   const loader = new AssetLoader();
   const visuals = new VisualRegistry(bus, loader); // escuta antes do spawn
   ui.announceAvatar(); // aparência escolhida chega antes do spawn → um único carregamento
-  const world = new WorldSandbox(bus, input);
-  world.init();
-  void visuals.preloadAvatars(); // deixa a troca no seletor instantânea
+  void visuals.preloadAvatars();
+
+  /* ------------------------------- sessões -------------------------------- */
+  const hub = new WorldSandbox(bus, input);
+  hub.init();
+
+  let match: Match | null = null;
+  let selectedBrawler = BRAWLERS[0]?.id ?? '';
+  /** O que está sendo renderizado/atualizado agora. */
+  let view: { readonly scene: Scene; readonly camera: PerspectiveCamera } = hub;
+
+  const startMatch = (): void => {
+    match?.dispose();
+    // A partida usa um id próprio ("briga:player"); avisa o graphics antes do spawn
+    // para o avatar escolhido valer também dentro da arena.
+    bus.emit('avatar:changed', { id: MATCH_PLAYER_ID, variant: ui.avatarVariant });
+    match = new Match({ bus, input, brawlerId: selectedBrawler });
+    match.setAspect(window.innerWidth / Math.max(window.innerHeight, 1));
+    view = match;
+    match.start();
+  };
+
+  const endMatch = (): void => {
+    match?.dispose();
+    match = null;
+    view = hub;
+  };
 
   const loop = new GameLoop(bus);
-  loop.addSystem(world);
-  loop.setRenderer(() => renderer.render(world.scene, world.camera));
+  loop.addSystem({
+    update: (dt: number, elapsed: number) => {
+      if (match) match.update(dt, elapsed);
+      else hub.update(dt, elapsed);
+    },
+  });
+  loop.setRenderer(() => renderer.render(view.scene, view.camera));
 
   /* --------------------------- máquina de estados --------------------------- */
   let state: GameState = 'menu';
@@ -74,15 +111,22 @@ function bootstrap(): void {
 
     input.setEnabled(next === 'playing');
     loop.setPaused(next === 'paused');
-    world.setMode(next === 'menu' ? 'menu' : 'play');
-    if (next === 'menu') world.resetPlayer();
+    hub.setMode(next === 'menu' || next === 'game-menu' ? 'menu' : 'play');
+    if (next === 'menu') endMatch();
 
     bus.emit('game:state', { state: next, previous });
   };
 
-  bus.on('ui:request', ({ action }) => {
+  bus.on('ui:request', ({ action, brawlerId }) => {
     switch (action) {
+      case 'open-game':
+        setState('game-menu');
+        break;
+      case 'pick-brawler':
+        if (brawlerId) selectedBrawler = brawlerId;
+        break;
       case 'play':
+        startMatch();
         setState('playing');
         break;
       case 'pause':
@@ -97,16 +141,24 @@ function bootstrap(): void {
     }
   });
 
-  // Conteúdo do nível: o core só informa o id do gatilho; o significado é da camada de jogo.
-  bus.on('trigger:entered', ({ id }) => {
-    if (id === 'course-goal') ui.notify('Percurso concluído!');
-  });
-  bus.on('entity:respawned', () => ui.notify('Você caiu — de volta ao início'));
+  bus.on('match:ended', () => setState('results'));
 
   bus.on('input:pause-toggle', () => {
     if (state === 'playing') setState('paused');
     else if (state === 'paused') setState('playing');
   });
+
+  /* ------------------------------ redimensionar ------------------------------ */
+  const resize = (): void => {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    renderer.setSize(width, height, false);
+    const aspect = width / Math.max(height, 1);
+    hub.setAspect(aspect);
+    match?.setAspect(aspect);
+  };
+  window.addEventListener('resize', resize);
+  resize();
 
   // O navegador consome o ESC para sair da tela cheia; nesse caso, pausamos.
   document.addEventListener('fullscreenchange', () => {
@@ -116,20 +168,10 @@ function bootstrap(): void {
     if (document.hidden && state === 'playing') setState('paused');
   });
 
-  /* ------------------------------ redimensionar ------------------------------ */
-  const resize = (): void => {
-    const width = window.innerWidth;
-    const height = window.innerHeight;
-    renderer.setSize(width, height, false);
-    world.setAspect(width / Math.max(height, 1));
-  };
-  window.addEventListener('resize', resize);
-  resize();
-
   loop.start();
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __game: { bus, world, loop, input, loader } });
+    Object.assign(window, { __game: { bus, hub, loop, input, loader, get match() { return match; } } });
   }
 }
 

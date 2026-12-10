@@ -37,8 +37,10 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 │   ├── main.ts             # [compartilhado] composition root + máquina de estados da app
 │   ├── style.css           # [compartilhado] estilo do portal
 │   ├── ui/                 # [compartilhado]
-│   │   ├── PortalUI.ts     #   menu, pausa, HUD, tela cheia, download
-│   │   └── TouchControls.ts #  joystick + botão de pulo (só toque, só em playing)
+│   │   ├── PortalUI.ts     #   shell do portal: catálogo, pausa, tela cheia, download
+│   │   ├── CatalogUI.ts    #   catálogo de jogos da plataforma
+│   │   ├── GameUI.ts       #   menu do BRIGA, HUD da partida e tela de resultados
+│   │   └── TouchControls.ts #  joystick de toque (o jogo da arena não usa pulo)
 │   ├── core/               # [MEC]
 │   │   ├── EventBus.ts     #   Pub/Sub tipado + MAPA DE EVENTOS (o contrato)
 │   │   ├── GameLoop.ts     #   requestAnimationFrame + deltaTime limitado
@@ -49,7 +51,14 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 │   │   ├── Entity.ts       #   entidade: root + placeholder + corpo + giro para o movimento
 │   │   ├── EntityManager.ts #   registro de entidades + ÚNICO emissor de `entity:*`
 │   │   ├── PlayerController.ts # entrada → corpo do jogador; tuning do pulo (coyote/buffer)
-│   │   └── WorldSandbox.ts #   cenário provisório, luzes, câmera e composição das entidades
+│   │   ├── WorldSandbox.ts #   cenário provisório do hub, luzes, câmera e entidades
+│   │   └── game/           #   [MEC] jogo BRIGA (3v3): ver §12
+│   │       ├── Brawlers.ts   #   elenco + armas (dados puros)
+│   │       ├── Fighter.ts    #   vida, munição, recarga, respawn de um lutador
+│   │       ├── Projectiles.ts #  pool de projéteis (parede + lutador)
+│   │       ├── ArenaScene.ts #   geometria/luzes da arena + pontos de spawn
+│   │       ├── Bots.ts       #   IA: mirar, manter distância, strafe, linha de tiro
+│   │       └── Match.ts      #   orquestra a partida e emite match:*/combat:*
 │   └── graphics/           # [GFX]
 │       ├── AssetLoader.ts  #   GLTF/GLB com cache, somente caminhos ./models/
 │       └── VisualRegistry.ts # manifesto visual + troca de placeholders + animações
@@ -101,6 +110,14 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `entity:landed` | `{ id, impactSpeed }` | core | graphics (poeira, shake) |
 | `avatar:changed` | `{ id, variant: 'male' \| 'female' }` — pode chegar **antes** do spawn | ui | graphics (troca o modelo) |
 | `camera:distance` | `{ distance: number }` — câmera ↔ foco observado (m), já com o encurtamento por sólidos; só quando varia mais de **0,10 m** | core (`WorldSandbox`, após a câmera) | graphics (desvanece o avatar quando a câmera cola nele) |
+| `input:attack-request` | — | ui (botão Atirar da HUD) | core (`InputManager` → `consumeAttack()`) |
+| `match:started` | `{ mode, duration, targetKills }` | core (`Match.start()`) | ui (HUD) |
+| `match:score` | `{ blue, red }` | core (`Match`) | ui, qualquer |
+| `match:clock` | `{ secondsLeft, duration }` — só quando o segundo muda | core (`Match`) | ui (HUD) |
+| `match:ended` | `{ winner, blue, red, seconds, scoreboard[] }` | core (`Match`) | main (→ `results`), ui (tabela) |
+| `combat:hit` | `{ target, by, damage, hp, maxHp }` | core (`Match`) | graphics (VFX), ui (feedback de dano) |
+| `combat:kill` | `{ victim, victimName, killer, killerName, blue, red }` | core (`Match`) | ui (kill feed), graphics |
+| `player:vitals` | `{ hp, maxHp, ammo, maxAmmo, respawnIn, kills, deaths }` | core (`Match`, só quando muda) | ui (barra de vida, munição) |
 | `trigger:entered` | `{ id }` — o jogador **entrou** numa caixa de gatilho (volume sem colisão) | core (`WorldSandbox`, 1× por entrada) | jogo/UI (mapeia o `id`: chegada, checkpoint, perigo) |
 | `trigger:exited` | `{ id }` — saiu da caixa (pareado com `trigger:entered`) | core (`WorldSandbox`) | jogo/UI |
 | `entity:respawned` | `{ id }` — o corpo caiu fora do mundo e voltou ao início | core (`EntityManager.respawn`) | jogo/UI (aviso, VFX) |
@@ -237,6 +254,9 @@ penetração de corpo/câmera, queda no poço → respawn no quadro 28.
 - **Colisão (Fase 0)**: piso infinito + blocos AABB de `CollisionWorld`. O corpo é um prisma
   (raio em X/Z, altura em Y); o movimento horizontal vai em sub-passos de ≤ meio raio (nada de
   atravessar parede com `dt` alto), desliza nas faces e resolve teto. Sem colisão entre corpos.
+- **Modo plano (jogos sem plataforma)**: `KinematicBody.slideOnPlane(dt, collision)` move só no XZ, zera a
+  velocidade vertical e deixa o corpo sempre apoiado — é o movimento do BRIGA (§12.3). Quem tem pulo usa
+  `step(dt, gravity, collision)`.
 - **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal` — inclusive a carona em
   sólido móvel, que vira velocidade de plataforma (`KinematicCharacterController`) em vez de delta
   somado à mão. `PlayerController`, `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
@@ -326,3 +346,63 @@ penetração de corpo/câmera, queda no poço → respawn no quadro 28.
 - ❌ Caminhos absolutos ou URLs externas para assets/scripts (quebra Pages e offline).
 - ❌ Dependências de CDN em runtime (o .zip precisa funcionar sem internet).
 - ❌ Alterar `base`, o formato `iife` ou os workflows sem atualizar este documento.
+
+---
+
+## 12. Camada de jogo — plataforma e BRIGA
+
+O motor não é o jogo. Esta seção separa as duas coisas e fixa o contrato entre elas.
+
+### 12.1 Plataforma (catálogo)
+
+- O `main.ts` guarda **um** estado macro (`GameState`): `menu` (catálogo) → `game-menu`
+  (menu do jogo) → `playing` → `paused` / `results` → `menu`.
+- O catálogo é **dado da UI** (`src/ui/CatalogUI.ts`): título, texto, tags e `status`
+  (`ready`/`soon`). Só `briga` está `ready`; os outros cartões existem para mostrar o formato
+  da plataforma e **não** prometem data.
+- Escolher um jogo `ready` emite `ui:request { action: 'open-game' }`. A UI nunca cria sessão:
+  quem instancia `Match` é o `main.ts`.
+
+### 12.2 Sessões
+
+Há duas sessões, e só uma roda por vez:
+
+| Sessão | Papel | Quem usa |
+|---|---|---|
+| `WorldSandbox` (hub) | cenário livre + câmera orbital; fundo do catálogo e do menu do jogo | `menu`, `game-menu` |
+| `Match` (BRIGA) | arena 3v3 com 6 lutadores, projéteis e placar | `playing`, `paused`, `results` |
+
+Ambas expõem `scene`/`camera` e `update(dt, elapsed)`; o `main.ts` renderiza a `view` ativa.
+Trocar de sessão **não** recria o `EventBus`, o `InputManager` nem o `GameLoop`.
+
+### 12.3 BRIGA 3v3 (regras da fase atual)
+
+| Item | Valor |
+|---|---|
+| Times | azul (jogador + 2 bots) × vermelho (3 bots) |
+| Vitória | primeiro a **15 abates** ou mais abates ao fim de **3 min** (empate é possível) |
+| Respawn | 5 s, no ponto de spawn do time, vida e munição cheias |
+| Munição | por brigão (3–4 tiros); recarga **uma** munição a cada `reload` |
+| Mira do jogador | automática no inimigo vivo mais próximo dentro do alcance |
+| Tiro | clique/toque curto, tecla **F**/Enter ou o botão **Atirar** da HUD |
+| Câmera | fixa atrás do azul, seguindo o jogador (sem órbita no modo partida) |
+| **Física** | **plana**: sem pulo, sem gravidade, sem queda (`KinematicBody.slideOnPlane`). O corpo desliza no XZ, mantém os pés no chão e só emite `idle`/`walk` |
+| Time visível | anel no chão + faixa no peito com a cor do time (o modelo do avatar é do graphics; o core só acrescenta essas duas peças) |
+| Bots | IA em `Bots.ts`: aproximam, mantêm ~60% do alcance, fazem strafe e só atiram com linha de tiro livre (**determinística**, semente própria) |
+
+### 12.4 Regras de camada (não negociáveis)
+
+1. `src/core/game/**` é **MEC**: pode importar `three` e qualquer coisa de `src/core/**`;
+   não importa `ui/` nem `graphics/`.
+2. A UI só conhece o jogo por `import type` (BrawlerDefinition, MatchScoreRow) e por eventos.
+   O elenco chega ao `PortalUI` pelo `main.ts` (`PortalConfig.brawlers`) — a UI **não** importa
+   `BRAWLERS` em runtime.
+3. Quem cria/destrói `Match` é o `main.ts`. `dispose()` remove entidades (emite
+   `entity:despawned`) e libera geometria/materiais.
+4. O jogador da partida usa id próprio (`briga:player`, constante `MATCH_PLAYER_ID`) para não
+   colidir com o `player` do hub no `VisualRegistry`; o `main.ts` emite `avatar:changed` para
+   esse id **antes** de construir a partida.
+5. **Todos** os lutadores usam `EntityKind = 'player'`, ou seja, os **modelos de personagem da
+   plataforma**. O `Match` emite `avatar:changed` para cada bot antes do spawn (variantes
+   alternadas) e o `main.ts` faz o mesmo para `briga:player` com a escolha do jogador. O
+   placeholder do core continua sendo o fallback se o `.glb` falhar (pintado com a cor do time).

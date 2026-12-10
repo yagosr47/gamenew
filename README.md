@@ -14,12 +14,29 @@ npm run build        # typecheck + build em dist/
 npm run check:arch   # valida as fronteiras do ARCHITECTURE.md
 ```
 
-Controles: **WASD/Setas** mover · **Espaço** pular · **arrastar** girar a câmera ·
-**roda do mouse/pinça** zoom · **ESC** pausar.
+## Jogos
 
-No celular aparecem sozinhos o **joystick** (esquerda) e o botão **Pular** (direita).
-Para testar a interface de toque no desktop, abra com `?touch` na URL
-(ex.: `http://localhost:5173/?touch`).
+A plataforma abre no **catálogo**. Hoje há um jogo disponível:
+
+| Jogo | Modo | Estado |
+|---|---|---|
+| **BRIGA** | 3v3 na arena — 15 abates ou mais abates em 3 min | jogável |
+| CORRIDA | percurso de plataformas (elevador, ponte estreita) | em breve |
+| ILHA | coleta e sobrevivência | em breve |
+
+**BRIGA** — você + 2 bots contra 3 bots. Escolha entre quatro brigões (Estopim, Muralha,
+Ventania, Ferrugem), cada um com vida, velocidade, dano, cadência e munição próprios.
+
+A arena **não tem pulo nem gravidade**: o movimento é plano, no chão, como em jogo de arena.
+Todos os lutadores usam os **modelos de personagem da plataforma** (masculino/feminino), com
+anel no chão e faixa no peito na cor do time.
+
+Controles na partida: **WASD/Setas** mover · **clique curto** (ou **F**/Enter) atirar ·
+**ESC** pausar. A mira é automática no inimigo mais próximo dentro do alcance.
+No celular: **joystick** à esquerda, botão **Atirar** à direita.
+Para testar a interface de toque no desktop, abra com `?touch` na URL.
+
+No catálogo e no menu do jogo: **arrastar** gira a câmera, **roda/pinça** dá zoom.
 
 ## Publicação
 
