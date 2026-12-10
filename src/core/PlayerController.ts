@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import type { CollisionWorld } from './CollisionWorld';
 import type { Entity } from './Entity';
 import type { EntityManager } from './EntityManager';
 import type { LocomotionState } from './EventBus';
@@ -33,6 +34,8 @@ export interface PlayerControllerOptions {
   readonly camera: OrbitCamera;
   readonly manager: EntityManager;
   readonly entity: Entity;
+  /** Geometria estática do mundo (piso + blocos). Sem ele, só piso plano. */
+  readonly collision?: CollisionWorld;
   /** Sobrescreve parte de `PLAYER_TUNING` (ex.: velocidade em um modo especial). */
   readonly tuning?: Partial<PlayerTuning>;
 }
@@ -53,6 +56,7 @@ export class PlayerController implements Updatable {
   private readonly manager: EntityManager;
   private readonly entity: Entity;
   private readonly tuning: PlayerTuning;
+  private readonly collision: CollisionWorld | undefined;
   /** Reutilizado a cada quadro (sem alocação por frame). */
   private readonly moveDirection = new Vector3();
 
@@ -66,6 +70,7 @@ export class PlayerController implements Updatable {
     this.manager = options.manager;
     this.entity = options.entity;
     this.tuning = { ...PLAYER_TUNING, ...options.tuning };
+    this.collision = options.collision;
   }
 
   /** Ligado pelo `WorldSandbox` (true apenas no modo `play`). */
@@ -118,7 +123,7 @@ export class PlayerController implements Updatable {
       manager.notifyJumped(entity);
     }
 
-    const landing = body.step(dt, tuning.gravity);
+    const landing = body.step(dt, tuning.gravity, this.collision);
     if (landing) manager.notifyLanded(entity, landing.impactSpeed);
 
     entity.faceMovement(dt, tuning.turnSpeed);

@@ -44,6 +44,8 @@ export class Entity {
       position: this.root.position,
       bounds: options.bounds,
       groundY: options.groundY,
+      radius: options.dimensions.radius,
+      height: options.dimensions.height,
     });
   }
 

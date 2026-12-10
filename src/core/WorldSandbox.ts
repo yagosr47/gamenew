@@ -1,4 +1,5 @@
 import {
+  BoxGeometry,
   Color,
   CylinderGeometry,
   DirectionalLight,
@@ -12,8 +13,9 @@ import {
   Scene,
 } from 'three';
 import type { Object3D } from 'three';
-import type { EventBus } from './EventBus';
+import { CollisionWorld } from './CollisionWorld';
 import { Entity } from './Entity';
+import type { EventBus } from './EventBus';
 import { EntityManager } from './EntityManager';
 import type { Updatable } from './GameLoop';
 import type { InputManager, LookDelta } from './InputManager';
@@ -21,6 +23,18 @@ import { OrbitCamera } from './OrbitCamera';
 import { PlayerController } from './PlayerController';
 
 export type SandboxMode = 'menu' | 'play';
+
+/** Bloco sólido de depuração/level: colisão (AABB) + malha provisória. */
+export interface SolidBlockOptions {
+  /** Centro do bloco (m, mundo). */
+  center: readonly [number, number, number];
+  /** Tamanho total (m). */
+  size: readonly [number, number, number];
+  /** Id legível (padrão: `solid-<n>`). Vira o nome `debug:solid-<id>` da malha. */
+  id?: string;
+  /** Cria a malha `debug:` correspondente. Padrão: true. */
+  debugMesh?: boolean;
+}
 
 export interface WorldSandboxOptions {
   /** Lado do chão visível (m). */
@@ -46,6 +60,18 @@ export const PLAYER_ID = 'player';
 export const DEBUG_NODE_PREFIX = 'debug:';
 
 /**
+ * Blocos de teste do sandbox (colisão + malha provisória).
+ * Ficam fora do corredor central (x ≈ 0) para nascer/correr em linha reta continuar livre.
+ * Níveis de verdade serão montados pela camada de jogo sobre `addSolidBlock`.
+ */
+const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
+  { id: 'crate', center: [3, 0.4, -3], size: [1.2, 0.8, 1.2] }, // caixote de 0,8 m (pular em cima)
+  { id: 'platform', center: [-4, 0.6, -5], size: [4, 1.2, 3] }, // plataforma de 1,2 m (alcançável no pulo)
+  { id: 'wall', center: [7, 1.2, 4], size: [0.8, 2.4, 6] }, // muro de 2,4 m (bloqueia e desliza)
+  { id: 'tower', center: [-8, 1.6, 6], size: [3, 3.2, 3] }, // torre (obstáculo alto)
+];
+
+/**
  * Cena mínima de testes: ambiente, câmera e entidades.
  *
  * O core controla posição/rotação de `root` e emite eventos; ele não sabe como o
@@ -66,6 +92,8 @@ export class WorldSandbox implements Updatable {
 
   private readonly playHalfExtent: number;
   private readonly groundSize: number;
+  private readonly collision = new CollisionWorld({ groundY: 0 });
+  private readonly solidMeshes = new Map<string, Mesh>();
   private readonly entities: EntityManager;
   private readonly player: Entity;
   private readonly playerController: PlayerController;
@@ -93,12 +121,39 @@ export class WorldSandbox implements Updatable {
       camera: this.orbit,
       manager: this.entities,
       entity: this.player,
+      collision: this.collision,
     });
   }
 
   /** Entidade do jogador local (posição/rotação controladas pelo core). */
   get playerEntity(): Entity {
     return this.player;
+  }
+
+  /** Geometria estática do mundo (piso + blocos sólidos). */
+  get collisionWorld(): CollisionWorld {
+    return this.collision;
+  }
+
+  /**
+   * Cria um bloco sólido: colisão AABB **e** (por padrão) uma malha provisória
+   * `debug:solid-<id>` que o graphics pode esconder quando houver arte própria.
+   */
+  addSolidBlock(options: SolidBlockOptions): string {
+    const id = this.collision.addBox({ center: options.center, size: options.size, id: options.id });
+    if (options.debugMesh !== false) this.addSolidMesh(id, options.center, options.size);
+    return id;
+  }
+
+  /** Remove colisão e malha provisória do bloco. */
+  removeSolidBlock(id: string): boolean {
+    const mesh = this.solidMeshes.get(id);
+    if (mesh) {
+      mesh.removeFromParent();
+      mesh.geometry.dispose();
+      this.solidMeshes.delete(id);
+    }
+    return this.collision.removeBox(id);
   }
 
   /**
@@ -170,6 +225,8 @@ export class WorldSandbox implements Updatable {
     // não são marcadas como `debug:` para o GFX não apagá-las por engano.
     this.buildLighting();
     this.buildDebugGround();
+
+    for (const block of DEBUG_SOLID_BLOCKS) this.addSolidBlock(block);
   }
 
   /**
@@ -246,6 +303,16 @@ export class WorldSandbox implements Updatable {
     this.scene.add(posts);
   }
 
+  private addSolidMesh(id: string, center: readonly [number, number, number], size: readonly [number, number, number]): void {
+    const mesh = new Mesh(new BoxGeometry(size[0], size[1], size[2]), solidDebugMaterial());
+    mesh.position.set(center[0], center[1], center[2]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.markDebug(mesh, `solid-${id}`);
+    this.solidMeshes.set(id, mesh);
+    this.scene.add(mesh);
+  }
+
   /**
    * Etiqueta um nó como provisório: nome `debug:<papel>` e `userData.replaceable`.
    * O graphics pode esconder/remover esses nós (e só eles) ao montar o cenário real.
@@ -254,4 +321,12 @@ export class WorldSandbox implements Updatable {
     object.name = `${DEBUG_NODE_PREFIX}${role}`;
     object.userData.replaceable = true;
   }
+}
+
+let solidMaterial: MeshStandardMaterial | null = null;
+
+/** Material único das malhas provisórias de bloco (menos materiais/draw calls). */
+function solidDebugMaterial(): MeshStandardMaterial {
+  solidMaterial ??= new MeshStandardMaterial({ color: 0x35507a, roughness: 0.85, metalness: 0.05 });
+  return solidMaterial;
 }

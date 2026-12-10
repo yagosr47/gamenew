@@ -1,12 +1,17 @@
 import { Vector3 } from 'three';
+import type { CollisionWorld } from './CollisionWorld';
 
 export interface KinematicBodyOptions {
   /** Posição dos pés (referência viva — normalmente `root.position`). */
   position: Vector3;
-  /** Altura do chão plano (m). Padrão: 0. */
+  /** Altura do chão plano usado quando não há `CollisionWorld` (m). Padrão: 0. */
   groundY?: number;
   /** Meia-largura da área jogável (m). Padrão: sem limite. */
   bounds?: number;
+  /** Raio do corpo (m). Padrão: 0.4 (jogador). */
+  radius?: number;
+  /** Altura do corpo (m). Padrão: 1.6 (jogador). */
+  height?: number;
 }
 
 /** Pouso detectado em um passo de simulação. */
@@ -15,14 +20,21 @@ export interface Landing {
   impactSpeed: number;
 }
 
+/** Folga para continuar "grudado" ao descer degraus minúsculos (m). */
+const GROUND_SNAP = 0.02;
+/** Maior deslocamento por sub-passo horizontal (fração do raio). */
+const SUBSTEP_FACTOR = 0.5;
+
 /**
- * Corpo cinemático simples: guarda velocidade, resolve gravidade, chão plano e limites.
+ * Corpo cinemático: guarda velocidade, resolve gravidade, apoio e colisão com o
+ * `CollisionWorld` (piso + blocos AABB). Sem colisão entre corpos e sem inércia angular —
+ * a física da Fase 0, suficiente para andar, pular e subir em plataformas.
  *
- * É a física da Fase 0 (sem colisão entre corpos). Quando o Rapier entrar, ele substitui
- * só o miolo de {@link step} — a API (`steer`/`jump`/`step`/`grounded`) continua igual,
- * então controladores e `WorldSandbox` não mudam.
+ * **Ponto de troca para o Rapier**: só o miolo de {@link step} (+ `moveHorizontal`).
+ * A API (`steer`/`jump`/`step`/`grounded`) e os consumidores (`PlayerController`,
+ * `Entity`, graphics) não mudam.
  *
- * Unidades: metros e segundos; +Y para cima; origem nos pés.
+ * Unidades: metros e segundos; +Y para cima; origem nos pés; frente +Z local.
  */
 export class KinematicBody {
   /** Posição dos pés (mesma referência do `root`, nunca uma cópia). */
@@ -30,12 +42,16 @@ export class KinematicBody {
   readonly velocity = new Vector3();
   readonly groundY: number;
   readonly bounds: number;
+  readonly radius: number;
+  readonly height: number;
   grounded = true;
 
   constructor(options: KinematicBodyOptions) {
     this.position = options.position;
     this.groundY = options.groundY ?? 0;
     this.bounds = options.bounds ?? Number.POSITIVE_INFINITY;
+    this.radius = options.radius ?? 0.4;
+    this.height = options.height ?? 1.6;
   }
 
   /** Velocidade no plano XZ (m/s). */
@@ -60,21 +76,41 @@ export class KinematicBody {
   }
 
   /**
-   * Aplica gravidade, integra a posição e resolve chão/limites.
-   * Retorna os dados do pouso **apenas** no passo em que o corpo toca o chão.
+   * Aplica gravidade, integra o movimento e resolve chão, sólidos e limites.
+   * Retorna os dados do pouso **apenas** no passo em que o corpo encosta no apoio.
+   *
+   * `collision` é opcional: sem ele o corpo usa só o piso plano (`groundY`) e os limites.
    */
-  step(dt: number, gravity: number): Landing | null {
+  step(dt: number, gravity: number, collision?: CollisionWorld): Landing | null {
     this.velocity.y -= gravity * dt;
-    this.position.addScaledVector(this.velocity, dt);
+
+    this.moveHorizontal(dt, collision);
+
+    const previousFeet = this.position.y;
+    this.position.y += this.velocity.y * dt;
+
+    // Teto: subir a cabeça em um sólido cancela a velocidade vertical.
+    if (collision && this.velocity.y > 0) {
+      const ceiling = collision.ceilingHeight(this.position.x, this.position.z, this.radius, previousFeet + this.height);
+      if (this.position.y + this.height > ceiling) {
+        this.position.y = ceiling - this.height;
+        this.velocity.y = 0;
+      }
+    }
+
+    // Apoio: topo mais alto abaixo dos pés (antes de cair) ou o piso do mundo.
+    const support = collision
+      ? collision.supportHeight(this.position.x, this.position.z, this.radius, previousFeet + GROUND_SNAP)
+      : this.groundY;
 
     let landing: Landing | null = null;
-    if (this.position.y <= this.groundY) {
-      if (!this.grounded) {
-        landing = { impactSpeed: Math.max(0, -this.velocity.y) };
-        this.grounded = true;
-      }
-      this.position.y = this.groundY;
+    if (this.velocity.y <= 0 && this.position.y <= support + GROUND_SNAP) {
+      if (!this.grounded) landing = { impactSpeed: Math.max(0, -this.velocity.y) };
+      this.position.y = support;
       this.velocity.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
     }
 
     if (Number.isFinite(this.bounds)) {
@@ -90,5 +126,41 @@ export class KinematicBody {
     this.velocity.set(0, 0, 0);
     this.position.y = this.groundY;
     this.grounded = true;
+  }
+
+  /**
+   * Move X/Z em sub-passos (≤ meio raio cada) e desliza nos sólidos.
+   * Sem sub-passos, um corpo rápido atravessaria paredes finas.
+   */
+  private moveHorizontal(dt: number, collision?: CollisionWorld): void {
+    const dx = this.velocity.x * dt;
+    const dz = this.velocity.z * dt;
+    if (dx === 0 && dz === 0) return;
+
+    if (!collision) {
+      this.position.x += dx;
+      this.position.z += dz;
+      return;
+    }
+
+    const furthest = Math.max(Math.abs(dx), Math.abs(dz));
+    const steps = Math.max(1, Math.ceil(furthest / Math.max(this.radius * SUBSTEP_FACTOR, 0.05)));
+    const stepX = dx / steps;
+    const stepZ = dz / steps;
+
+    for (let i = 0; i < steps; i++) {
+      if (stepX !== 0) {
+        this.position.x += stepX;
+        if (collision.pushOutOfSolids(this.position, this.radius, this.height, 'x')) {
+          this.velocity.x = 0;
+        }
+      }
+      if (stepZ !== 0) {
+        this.position.z += stepZ;
+        if (collision.pushOutOfSolids(this.position, this.radius, this.height, 'z')) {
+          this.velocity.z = 0;
+        }
+      }
+    }
   }
 }

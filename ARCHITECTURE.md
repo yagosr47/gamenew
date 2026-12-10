@@ -44,7 +44,8 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 │   │   ├── GameLoop.ts     #   requestAnimationFrame + deltaTime limitado
 │   │   ├── InputManager.ts #   WASD/Setas, Espaço, ESC, eixo virtual de toque, arraste de câmera
 │   │   ├── OrbitCamera.ts  #   câmera de 3ª pessoa (órbita, zoom, movimento relativo)
-│   │   ├── KinematicBody.ts #   velocidade, gravidade, chão plano e limites (física da Fase 0)
+│   │   ├── CollisionWorld.ts #  piso + blocos sólidos AABB (queries de apoio/teto/deslize)
+│   │   ├── KinematicBody.ts #   velocidade, gravidade, colisão e limites (física da Fase 0)
 │   │   ├── Entity.ts       #   entidade: root + placeholder + corpo + giro para o movimento
 │   │   ├── EntityManager.ts #   registro de entidades + ÚNICO emissor de `entity:*`
 │   │   ├── PlayerController.ts # entrada → corpo do jogador; tuning do pulo (coyote/buffer)
@@ -149,6 +150,7 @@ iluminação de arte) **adicionando filhos** à cena.
 | Nós provisórios | Objetos de ambiente do core marcados com `name` começando em `debug:` **e** `userData.replaceable === true` (ex.: `debug:ground`, `debug:grid`, `debug:posts`) podem ser escondidos/removidos pelo `GFX` ao colocar a arte real. |
 | Luzes | `HemisphereLight`, luz-chave (com sombra), preenchimento e contraluz são **do core** (garantem legibilidade do avatar). O `GFX` pode adicionar luzes de arte, mas não deve apagar as do core sem avisar o `MEC`. |
 | Câmera e render | Câmera, renderer e loop continuam no core/`main.ts`. O `GFX` não cria câmera nem renderer. |
+| Sólidos (colisão) | Blocos AABB são **do core** (`CollisionWorld`). `WorldSandbox.addSolidBlock({ center, size, id? })` cria colisão + malha `debug:solid-<id>`; `removeSolidBlock(id)` remove as duas. O `GFX` pode esconder a malha (`debug:`), mas a colisão continua valendo. |
 
 ---
 
@@ -196,6 +198,13 @@ iluminação de arte) **adicionando filhos** à cena.
 - Suavizações usam forma independente de FPS: `1 - Math.exp(-taxa * dt)`.
 - "Game feel" do pulo em `PLAYER_TUNING`: `coyoteTime` (perdão após sair do chão) e `jumpBuffer`
   (toque guardado até poder pular). Ambos são contadores em segundos, decrementados com `dt`
+- **Colisão (Fase 0)**: piso infinito + blocos AABB de `CollisionWorld`. O corpo é um prisma
+  (raio em X/Z, altura em Y); o movimento horizontal vai em sub-passos de ≤ meio raio (nada de
+  atravessar parede com `dt` alto), desliza nas faces e resolve teto. Sem colisão entre corpos.
+- **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal`. `PlayerController`,
+  `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
+- Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
+  passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
 - Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
 - Controladores de entidade (ex.: `PlayerController`) também são `Updatable`, mas **não** entram no loop:
   o `WorldSandbox` os chama na ordem certa (entidades → câmera) dentro do seu próprio `update`.
