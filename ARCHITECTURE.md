@@ -155,6 +155,31 @@ iluminação de arte) **adicionando filhos** à cena.
 | Câmera e render | Câmera, renderer e loop continuam no core/`main.ts`. O `GFX` não cria câmera nem renderer. |
 | Sólidos (colisão) | Blocos AABB são **do core** (`CollisionWorld`). `WorldSandbox.addSolidBlock({ center, size, id?, motion? })` cria colisão + malha `debug:solid-<id>`; `removeSolidBlock(id)` remove as duas. O `GFX` pode esconder a malha (`debug:`), mas a colisão continua valendo. Com `motion`, o bloco vira plataforma móvel (ver §7). |
 
+### 5.2 Nível de teste (conteúdo do sandbox)
+
+O `WorldSandbox` monta um nível mínimo com `addSolidBlock` — é o que valida a API de nível e o que o
+`GFX` deve substituir por arte. Todos vêm com malha `debug:solid-<id>` (escondível) e colisão válida.
+
+| Id | Centro / tamanho (m) | Para que serve |
+|---|---|---|
+| `curb` | `[5.4, 0.14, -1.5]` 2,8×0,28×1,4 | degrau de 0,28 m: sobe andando |
+| `crate` | `[3, 0.4, -3]` 1,2×0,8×1,2 | caixote de 0,8 m: exige pulo |
+| `platform` | `[-4, 0.6, -5]` 4×1,2×3 | plataforma de 1,2 m (limite do pulo) |
+| `wall` | `[7, 1.2, 4]` 0,8×2,4×6 | parede alta: bloqueia e desliza |
+| `tower` | `[-8, 1.6, 6]` 3×3,2×3 | obstáculo que a câmera precisa contornar |
+| `lift` | `[12, 1.2, -6]` 2×0,4×2, y ±1 a 0,9 rad/s | elevador (carona vertical) |
+| `slider` | `[12, 0.5, 6]` 2,4×0,4×1,6, x ±3 a 0,7 rad/s | esteira (carona horizontal) |
+| `course-step-1..4` | `[-3.5..-6.5, ·, 12]` 1×0,28/0,56/0,84/1,12×3 | escada: 0,28 m por degrau |
+| `course-landing` | `[-8.5, 0.56, 12]` 3×1,12×3 | topo da escada (1,12 m) |
+| `course-island` | `[-13.5, 0.56, 12]` 2,5×1,12×3 | pouso depois de um vão de **2,25 m** (só com pulo) |
+| `course-high` | `[-13.5, 0.6, 16]` 3×1,2×3 | 1,2 m: só com pulo, nunca pelo degrau |
+| `course-bridge` | `[-9.75, 0.6, 16]` 4,5×1,2×**0,5** | ponte estreita (equilíbrio) |
+| `course-finish` | `[-6.5, 0.6, 16]` 2×1,2×2 | fim do percurso, 1,2 m acima do chão |
+
+Percurso: chão → escada → (vão de 2,25 m, só passando com pulo) → ilha → plataforma de 1,2 m → ponte de
+0,5 m → plataforma final. Medido em headless: pico do pulo 1,27–1,33 m, ponte atravessada com desvio
+lateral **0 m**, 6000 quadros de jogo aleatório no nível com 0 penetração de corpo/câmera.
+
 ---
 
 ## 6. Regras de assets 3D (`public/models/`)

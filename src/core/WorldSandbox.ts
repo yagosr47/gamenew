@@ -88,6 +88,18 @@ const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
   { id: 'tower', center: [-8, 1.6, 6], size: [3, 3.2, 3] }, // torre (obstáculo alto)
   { id: 'lift', center: [12, 1.2, -6], size: [2, 0.4, 2], motion: { axis: 'y', amplitude: 1, speed: 0.9 } }, // elevador 0,2–2,2 m
   { id: 'slider', center: [12, 0.5, 6], size: [2.4, 0.4, 1.6], motion: { axis: 'x', amplitude: 3, speed: 0.7 } }, // esteira 9–15 m
+
+  // Percurso de teste: valida a API de nível (degraus, vão, plataforma alta e ponte estreita).
+  // Sobe em 4 degraus de 0,28 m → jump de 2,25 m sobre o vão → plataforma de 1,2 m → ponte de 0,5 m.
+  { id: 'course-step-1', center: [-3.5, 0.14, 12], size: [1, 0.28, 3] },
+  { id: 'course-step-2', center: [-4.5, 0.28, 12], size: [1, 0.56, 3] },
+  { id: 'course-step-3', center: [-5.5, 0.42, 12], size: [1, 0.84, 3] },
+  { id: 'course-step-4', center: [-6.5, 0.56, 12], size: [1, 1.12, 3] },
+  { id: 'course-landing', center: [-8.5, 0.56, 12], size: [3, 1.12, 3] }, // topo 1,12 m
+  { id: 'course-island', center: [-13.5, 0.56, 12], size: [2.5, 1.12, 3] }, // vão de 2,25 m até o pouso
+  { id: 'course-high', center: [-13.5, 0.6, 16], size: [3, 1.2, 3] }, // 1,2 m: exige pulo do chão
+  { id: 'course-bridge', center: [-9.75, 0.6, 16], size: [4.5, 1.2, 0.5] }, // 0,5 m de largura
+  { id: 'course-finish', center: [-6.5, 0.6, 16], size: [2, 1.2, 2] }, // plataforma final
 ];
 
 /**
