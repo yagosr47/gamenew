@@ -36,12 +36,15 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 ├── src/
 │   ├── main.ts             # [compartilhado] composition root + máquina de estados da app
 │   ├── style.css           # [compartilhado] estilo do portal
-│   ├── ui/PortalUI.ts      # [compartilhado] menu, pausa, HUD, tela cheia, download
+│   ├── ui/                 # [compartilhado]
+│   │   ├── PortalUI.ts     #   menu, pausa, HUD, tela cheia, download
+│   │   └── TouchControls.ts #  joystick + botão de pulo (só toque, só em playing)
 │   ├── core/               # [MEC]
 │   │   ├── EventBus.ts     #   Pub/Sub tipado + MAPA DE EVENTOS (o contrato)
 │   │   ├── GameLoop.ts     #   requestAnimationFrame + deltaTime limitado
-│   │   ├── InputManager.ts #   WASD/Setas, Espaço, ESC
-│   │   └── WorldSandbox.ts #   cena de testes, física simples, câmera, jogador placeholder
+│   │   ├── InputManager.ts #   WASD/Setas, Espaço, ESC, eixo virtual de toque, arraste de câmera
+│   │   ├── OrbitCamera.ts  #   câmera de 3ª pessoa (órbita, menu automático, movimento relativo)
+│   │   └── WorldSandbox.ts #   cena de testes, física simples, luzes, jogador placeholder
 │   └── graphics/           # [GFX]
 │       ├── AssetLoader.ts  #   GLTF/GLB com cache, somente caminhos ./models/
 │       └── VisualRegistry.ts # manifesto visual + troca de placeholders + animações
@@ -80,8 +83,11 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `game:state` | `{ state, previous }` (`'menu' \| 'playing' \| 'paused'`) | main | ui, qualquer |
 | `ui:request` | `{ action: 'play' \| 'pause' \| 'resume' \| 'menu' }` | ui | main |
 | `loop:tick` | `{ dt, elapsed }` — só quando **não** pausado | GameLoop | graphics (mixers), qualquer |
-| `input:jump` | — | InputManager | qualquer (SFX/VFX) |
+| `input:jump` | — | InputManager (teclado **ou** toque) | qualquer (SFX/VFX) |
 | `input:pause-toggle` | — | InputManager | main |
+| `input:move` | `{ x, y }` — eixo virtual, -1..1, magnitude ≤ 1 (x: +direita, y: +frente) | ui (joystick de toque) | core (`InputManager`) |
+| `input:jump-request` | — | ui (botão de pulo) | core (`InputManager`, que então emite `input:jump`) |
+| `world:ready` | `{ scene: Object3D; playHalfExtent: number }` | core (`WorldSandbox.init()`, **uma vez**, antes de `entity:spawned`) | graphics (monta cenário, céu e props) |
 | `entity:spawned` | `{ id, kind, root, placeholder }` | core | graphics |
 | `entity:despawned` | `{ id }` | core | graphics |
 | `entity:moved` | `{ id, position, velocity, grounded }` (a cada quadro) | core | graphics, qualquer |
@@ -120,6 +126,20 @@ Ao emitir `entity:spawned`, o core entrega:
 | Altura de referência do jogador | **1,6 m** (`PLAYER_DIMENSIONS` em `WorldSandbox.ts`) |
 
 Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_MANIFEST`, nunca no core.
+
+### 5.1 Contrato de cena (`world:ready`)
+
+`WorldSandbox.init()` emite **`world:ready`** uma única vez, **antes** de `entity:spawned`,
+com `{ scene, playHalfExtent }`. A partir daí o `GFX` monta o cenário (chão, props, céu,
+iluminação de arte) **adicionando filhos** à cena.
+
+| Regra | Detalhe |
+|---|---|
+| Propriedade da cena | A `Scene` e os nós criados pelo core pertencem ao core. `GFX` **adiciona** filhos; nunca remove nem move nós do core. |
+| Área jogável | `playHalfExtent` é a meia-largura (m) de um quadrado centrado na origem onde o jogador anda. Nada de props/colisão visual dentro dele — é também o espaço onde a câmera circula. |
+| Nós provisórios | Objetos de ambiente do core marcados com `name` começando em `debug:` **e** `userData.replaceable === true` (ex.: `debug:ground`, `debug:grid`, `debug:posts`) podem ser escondidos/removidos pelo `GFX` ao colocar a arte real. |
+| Luzes | `HemisphereLight`, luz-chave (com sombra), preenchimento e contraluz são **do core** (garantem legibilidade do avatar). O `GFX` pode adicionar luzes de arte, mas não deve apagar as do core sem avisar o `MEC`. |
+| Câmera e render | Câmera, renderer e loop continuam no core/`main.ts`. O `GFX` não cria câmera nem renderer. |
 
 ---
 
@@ -173,6 +193,13 @@ Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_M
 
 - Teclas em `KEY_BINDINGS` (`InputManager.ts`), por `KeyboardEvent.code` (independe do layout ABNT/US).
 - O `InputManager` só aceita gameplay quando o estado é `playing` (`setEnabled`).
+- **Toque**: a UI (`src/ui/TouchControls.ts`) desenha joystick + botão de pulo, visíveis apenas em
+  dispositivos de toque (ou `?touch` na URL, para depurar no desktop) e apenas em `playing`.
+  Ela **não** implementa movimento: publica `input:move` / `input:jump-request`, e o `InputManager`
+  resolve tudo no mesmo `getMoveAxis()` / `consumeJump()` do teclado. O pulo continua *edge-triggered*.
+- **Câmera**: arraste com mouse/dedo sobre o canvas gira a órbita (`InputManager.consumeLook` →
+  `OrbitCamera.rotate`). O movimento WASD/toque é **relativo à câmera**
+  (`OrbitCamera.resolveMoveDirection`). No menu a órbita é automática e o arraste é ignorado.
 - Máquina de estados da aplicação vive **somente** em `main.ts`: `menu → playing ⇄ paused → menu`.
 - Pausa automática: `ESC`/`P`, saída da tela cheia, aba oculta.
 - A UI **não** chama sistemas diretamente: emite `ui:request` e reage a `game:state`.

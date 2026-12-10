@@ -10,14 +10,15 @@ import {
   HemisphereLight,
   Mesh,
   MeshStandardMaterial,
-  PerspectiveCamera,
   PlaneGeometry,
   Scene,
   Vector3,
 } from 'three';
+import type { Object3D } from 'three';
 import type { EventBus, LocomotionState } from './EventBus';
 import type { Updatable } from './GameLoop';
-import type { InputManager } from './InputManager';
+import type { InputManager, LookDelta } from './InputManager';
+import { OrbitCamera } from './OrbitCamera';
 
 export type SandboxMode = 'menu' | 'play';
 
@@ -43,9 +44,14 @@ export const PLAYER_TUNING = {
 /** Dimensões do placeholder (cápsula). Modelos reais devem seguir: origem nos pés, altura ~1.6 m. */
 export const PLAYER_DIMENSIONS = { radius: 0.4, height: 1.6 } as const;
 
-const CAMERA_OFFSET = new Vector3(0, 4.5, 8);
-const CAMERA_LOOK_HEIGHT = 1.1;
-const MENU_ORBIT = { radius: 13, height: 6, speed: 0.12 } as const;
+/**
+ * Prefixo dos nós de ambiente que são **provisórios**. O graphics pode esconder/remover
+ * qualquer nó cujo `name` comece com `debug:` e `userData.replaceable === true`
+ * ao montar o cenário real (ver ARCHITECTURE.md §5.1).
+ */
+export const DEBUG_NODE_PREFIX = 'debug:';
+
+const EMPTY_AXIS = { x: 0, y: 0 } as const;
 
 interface PlayerEntity {
   readonly id: string;
@@ -57,20 +63,26 @@ interface PlayerEntity {
 }
 
 /**
- * Cena mínima de testes: chão, luzes, câmera seguidora e um jogador placeholder.
+ * Cena mínima de testes: chão, luzes, câmera órbita-seguidora e um jogador placeholder.
  *
  * O core controla posição/rotação de `player.root` e emite eventos; ele não sabe
  * como o jogador é desenhado — `src/graphics/` decide isso ouvindo `entity:*`.
+ *
+ * O ambiente atual (chão, grade, postes, céu) é **provisório**: emite `world:ready`
+ * para o graphics montar o cenário definitivo.
  */
 export class WorldSandbox implements Updatable {
   readonly scene = new Scene();
-  readonly camera = new PerspectiveCamera(55, 1, 0.1, 400);
+
+  private readonly orbit = new OrbitCamera();
+  /** Câmera da cena — exposta para o `main.ts` renderizar. */
+  readonly camera = this.orbit.camera;
 
   private readonly player: PlayerEntity;
   private readonly playHalfExtent: number;
   private readonly groundSize: number;
-  private readonly lookTarget = new Vector3();
-  private readonly desiredCamera = new Vector3();
+  private readonly lookDelta: LookDelta = { yaw: 0, pitch: 0 };
+  private readonly moveDirection = new Vector3();
   private mode: SandboxMode = 'menu';
   private initialized = false;
 
@@ -85,8 +97,8 @@ export class WorldSandbox implements Updatable {
   }
 
   /**
-   * Monta a cena e emite `entity:spawned`.
-   * Chame DEPOIS de criar os listeners (ex.: VisualRegistry) para que recebam o evento.
+   * Monta a cena e emite `world:ready` + `entity:spawned`.
+   * Chame DEPOIS de criar os listeners (ex.: VisualRegistry) para que recebam os eventos.
    */
   init(): void {
     if (this.initialized) return;
@@ -95,6 +107,9 @@ export class WorldSandbox implements Updatable {
     this.buildEnvironment();
     this.scene.add(this.player.root);
     this.snapCamera();
+
+    // Contrato de cena: o graphics usa este evento para montar cenário/céu/props.
+    this.bus.emit('world:ready', { scene: this.scene, playHalfExtent: this.playHalfExtent });
 
     this.bus.emit('entity:spawned', {
       id: this.player.id,
@@ -128,8 +143,12 @@ export class WorldSandbox implements Updatable {
 
   update(dt: number, elapsed: number): void {
     this.simulatePlayer(dt);
-    if (this.mode === 'menu') this.orbitCamera(elapsed);
-    else this.followCamera(dt);
+
+    // Arraste de mouse/dedo (só em jogo: no menu a órbita é automática).
+    const look = this.input.consumeLook(this.lookDelta);
+    if (this.mode === 'play') this.orbit.rotate(look.yaw, look.pitch);
+
+    this.orbit.update(dt, this.player.root.position, this.mode, elapsed);
   }
 
   /* ------------------------------ jogador ------------------------------ */
@@ -147,7 +166,7 @@ export class WorldSandbox implements Updatable {
     body.position.y = height / 2; // origem do root = pés
     body.castShadow = true;
 
-    // "Visor" indicando a frente (+Z local) — só para depuração.
+    // DEBUG: "visor" indicando a frente (+Z local) — só para depuração, some com o modelo real.
     const visor = new Mesh(
       new BoxGeometry(radius * 1.1, 0.16, 0.18),
       new MeshStandardMaterial({ color: 0x1b2333, roughness: 0.2, metalness: 0.6 }),
@@ -171,10 +190,11 @@ export class WorldSandbox implements Updatable {
     const tuning = PLAYER_TUNING;
     const playing = this.mode === 'play' && this.input.isEnabled;
 
-    // Câmera olha para -Z: "frente" = -Z, "direita" = +X.
-    const axis = playing ? this.input.getMoveAxis() : { x: 0, y: 0 };
-    const targetVx = axis.x * tuning.moveSpeed;
-    const targetVz = -axis.y * tuning.moveSpeed;
+    // Movimento relativo à câmera: "frente" é para onde a câmera olha, no plano XZ.
+    const axis = playing ? this.input.getMoveAxis() : EMPTY_AXIS;
+    const direction = this.orbit.resolveMoveDirection(axis.x, axis.y, this.moveDirection);
+    const targetVx = direction.x * tuning.moveSpeed;
+    const targetVz = direction.z * tuning.moveSpeed;
     const control = this.player.grounded ? 1 : tuning.airControl;
     const blend = 1 - Math.exp(-tuning.acceleration * control * dt);
     velocity.x += (targetVx - velocity.x) * blend;
@@ -231,71 +251,81 @@ export class WorldSandbox implements Updatable {
 
   /* ------------------------------ câmera ------------------------------- */
 
-  private followCamera(dt: number): void {
-    const position = this.player.root.position;
-    this.desiredCamera.copy(position).add(CAMERA_OFFSET);
-    this.camera.position.lerp(this.desiredCamera, 1 - Math.exp(-6 * dt));
-    this.lookTarget.lerp(
-      this.desiredCamera.copy(position).setY(position.y + CAMERA_LOOK_HEIGHT),
-      1 - Math.exp(-10 * dt),
-    );
-    this.camera.lookAt(this.lookTarget);
-  }
-
-  private orbitCamera(elapsed: number): void {
-    const angle = elapsed * MENU_ORBIT.speed;
-    const center = this.player.root.position;
-    this.camera.position.set(
-      center.x + Math.sin(angle) * MENU_ORBIT.radius,
-      MENU_ORBIT.height,
-      center.z + Math.cos(angle) * MENU_ORBIT.radius,
-    );
-    this.lookTarget.copy(center).setY(CAMERA_LOOK_HEIGHT);
-    this.camera.lookAt(this.lookTarget);
-  }
-
   private snapCamera(): void {
-    const position = this.player.root.position;
-    this.camera.position.copy(position).add(CAMERA_OFFSET);
-    this.lookTarget.copy(position).setY(position.y + CAMERA_LOOK_HEIGHT);
-    this.camera.lookAt(this.lookTarget);
+    this.orbit.reset();
+    this.orbit.snap(this.player.root.position);
   }
 
   /* ------------------------------ ambiente ----------------------------- */
 
   private buildEnvironment(): void {
+    // DEBUG: céu e névoa são provisórios — o GFX monta o céu real em `world:ready`.
     const sky = new Color(0x0b1220);
     this.scene.background = sky;
     this.scene.fog = new Fog(sky, 30, 90);
 
-    this.scene.add(new HemisphereLight(0xbcd4ff, 0x1a1408, 1.1));
+    // Luzes: ficam sob responsabilidade do core (garantem legibilidade do avatar);
+    // não são marcadas como `debug:` para o GFX não apagá-las por engano.
+    this.buildLighting();
+    this.buildDebugGround();
+  }
 
-    const sun = new DirectionalLight(0xfff1dc, 2.4);
-    sun.position.set(12, 22, 10);
+  /**
+   * Iluminação pensada para avatares de roupa escura sobre um cenário noturno:
+   * ambiente azulado (hemisférica) + luz-chave com sombra + preenchimento frontal
+   * + contraluz na silhueta. O resultado mantém o clima frio sem afundar o personagem.
+   */
+  private buildLighting(): void {
+    // Céu azul (cima) + rebote arroxeado do chão (baixo). É o que impede as roupas
+    // escuras de virarem silhueta preta no lado oposto à luz-chave.
+    const ambient = new HemisphereLight(0xa8c6ff, 0x2e2743, 1.9);
+    this.scene.add(ambient);
+
+    // Luz-chave (lua): única fonte com sombra.
+    const sun = new DirectionalLight(0xdbe7ff, 2.9);
+    sun.position.set(14, 24, 12);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const reach = this.playHalfExtent + 6;
     Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 70 });
     sun.shadow.camera.updateProjectionMatrix();
     sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.02;
+    sun.target.position.set(0, 0, 0);
     this.scene.add(sun, sun.target);
 
+    // Preenchimento frontal (sem sombra): devolve volume ao rosto/torso, que ficam
+    // contra a luz-chave. Vem de perto da câmera padrão (+Z) e é levemente frio.
+    const fill = new DirectionalLight(0x93b6ff, 1.15);
+    fill.position.set(-7, 6, 14);
+    this.scene.add(fill);
+
+    // Contraluz quente (rim light): separa a silhueta escura do avatar do fundo azul.
+    const rim = new DirectionalLight(0xffd7a8, 1.5);
+    rim.position.set(-5, 8, -16);
+    this.scene.add(rim);
+  }
+
+  /** Chão, grade e postes provisórios de depuração (substituíveis por arte). */
+  private buildDebugGround(): void {
     const ground = new Mesh(
       new PlaneGeometry(this.groundSize, this.groundSize),
-      new MeshStandardMaterial({ color: 0x1c2638, roughness: 0.95 }),
+      new MeshStandardMaterial({ color: 0x222d42, roughness: 0.92, metalness: 0.02 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
-    ground.name = 'ground';
+    this.markDebug(ground, 'ground');
     this.scene.add(ground);
 
     const grid = new GridHelper(this.playHalfExtent * 2, this.playHalfExtent * 2, 0x3c5a8a, 0x2a3a55);
     grid.position.y = 0.01;
+    this.markDebug(grid, 'grid');
     this.scene.add(grid);
 
     // Postes marcando o limite da área jogável (decorativos, sem colisão).
     const postGeometry = new CylinderGeometry(0.18, 0.24, 1.4, 10);
     const postMaterial = new MeshStandardMaterial({ color: 0x5b7bb5, emissive: 0x0d1a33, roughness: 0.6 });
+    const posts = new Group();
     const edge = this.playHalfExtent + 0.8;
     for (let i = -this.playHalfExtent; i <= this.playHalfExtent; i += 5) {
       for (const [x, z] of [
@@ -307,8 +337,19 @@ export class WorldSandbox implements Updatable {
         const post = new Mesh(postGeometry, postMaterial);
         post.position.set(x, 0.7, z);
         post.castShadow = true;
-        this.scene.add(post);
+        posts.add(post);
       }
     }
+    this.markDebug(posts, 'posts');
+    this.scene.add(posts);
+  }
+
+  /**
+   * Etiqueta um nó como provisório: nome `debug:<papel>` e `userData.replaceable`.
+   * O graphics pode esconder/remover esses nós (e só eles) ao montar o cenário real.
+   */
+  private markDebug(object: Object3D, role: string): void {
+    object.name = `${DEBUG_NODE_PREFIX}${role}`;
+    object.userData.replaceable = true;
   }
 }

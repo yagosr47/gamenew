@@ -27,6 +27,15 @@ export type GameState = 'menu' | 'playing' | 'paused';
 export type UiAction = 'play' | 'pause' | 'resume' | 'menu';
 
 /**
+ * Eixo de entrada virtual normalizado pela magnitude (toque/joystick).
+ * `x`: +direita, `y`: +frente — mesma convenção de `InputManager.getMoveAxis()`.
+ */
+export interface InputAxis {
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
  * MAPA DE EVENTOS — o contrato entre `core`, `graphics` e `ui`.
  * Payload `undefined` = evento sem dados (`bus.emit('input:jump')`).
  *
@@ -45,6 +54,30 @@ export interface GameEvents {
   // Entrada
   'input:jump': undefined;
   'input:pause-toggle': undefined;
+  /**
+   * Eixo virtual vindo da UI de toque (joystick). O `InputManager` é o único dono da
+   * leitura de entrada: este evento apenas substitui o "estado das teclas" do celular.
+   * Faixa -1..1 em cada eixo; magnitude ≤ 1 (analógica).
+   */
+  'input:move': InputAxis;
+  /** A UI de toque pede um pulo. O `InputManager` valida e então emite `input:jump`. */
+  'input:jump-request': undefined;
+
+  // Mundo
+  /**
+   * A cena do core está montada. Emitido **uma vez**, em `WorldSandbox.init()` e
+   * **antes** de `entity:spawned`, para o graphics montar cenário/céu/props.
+   * O `scene` pertence ao core: graphics só adiciona filhos (ver ARCHITECTURE.md §5.1).
+   */
+  'world:ready': {
+    /** Raiz da cena (o graphics adiciona arte como filha; não remove nem move nós do core). */
+    scene: Object3D;
+    /**
+     * Meia-largura da área jogável (m), centrada na origem. Props/estruturas não devem
+     * invadir esse quadrado: é onde o jogador anda e onde a câmera circula.
+     */
+    playHalfExtent: number;
+  };
 
   // Entidades
   'entity:spawned': {

@@ -53,7 +53,7 @@ function bootstrap(): void {
     return;
   }
 
-  const input = new InputManager(bus);
+  const input = new InputManager(bus, { lookSurface: canvas });
   const loader = new AssetLoader();
   const visuals = new VisualRegistry(bus, loader); // escuta antes do spawn
   ui.announceAvatar(); // aparência escolhida chega antes do spawn → um único carregamento

@@ -1,4 +1,5 @@
 import type { AvatarVariant, EventBus, GameState, UiAction } from '../core/EventBus';
+import { TouchControls } from './TouchControls';
 
 declare const __APP_VERSION__: string;
 
@@ -29,6 +30,8 @@ export class PortalUI {
   private readonly fullscreenButtons: HTMLButtonElement[] = [];
   private readonly avatarButtons = new Map<AvatarVariant, HTMLButtonElement>();
   private avatar: AvatarVariant = PortalUI.loadAvatar();
+  /** Joystick + pulo em telas de toque (`null` em desktop). Visível só em `playing`. */
+  readonly touchControls: TouchControls | null;
 
   constructor(
     container: HTMLElement,
@@ -37,6 +40,7 @@ export class PortalUI {
   ) {
     this.root = this.build();
     container.replaceChildren(this.root);
+    this.touchControls = TouchControls.isSupported() ? new TouchControls(this.root, bus) : null;
 
     bus.on('game:state', ({ state }) => this.render(state));
     document.addEventListener('fullscreenchange', this.syncFullscreenLabels);
@@ -190,6 +194,7 @@ export class PortalUI {
     const hud = el('div', { class: 'hud', 'data-screen': 'playing', 'aria-hidden': 'true' }, [
       el('div', { class: 'hud-chip' }, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), ' mover']),
       el('div', { class: 'hud-chip' }, [kbd('Espaço'), ' pular']),
+      el('div', { class: 'hud-chip' }, ['arraste para girar a câmera']),
       el('div', { class: 'hud-chip' }, [kbd('ESC'), ' pausar']),
     ]);
     const pauseButton = this.button('Pausar', 'hud-pause', () => this.request('pause'), ICON.pause);
@@ -236,6 +241,7 @@ function controlsLegend(): HTMLElement {
   return el('ul', { class: 'legend', 'aria-label': 'Controles' }, [
     el('li', {}, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), el('span', {}, [' ou setas — mover'])]),
     el('li', {}, [kbd('Espaço'), el('span', {}, [' pular'])]),
+    el('li', {}, [el('span', {}, ['arraste com o mouse — girar a câmera'])]),
     el('li', {}, [kbd('ESC'), el('span', {}, [' pausar'])]),
   ]);
 }
