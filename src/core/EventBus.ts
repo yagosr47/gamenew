@@ -11,8 +11,12 @@ export interface Vec3Like {
   readonly z: number;
 }
 
-/** Tipos de entidade conhecidos. Cada um pode ter uma entrada no VISUAL_MANIFEST. */
-export type EntityKind = 'player';
+/**
+ * Tipos de entidade conhecidos. Cada um pode ter uma entrada no `VISUAL_MANIFEST`.
+ * `fighter` é o lutador controlado por bot no BRIGA: sem modelo no manifesto, ele fica
+ * com o placeholder do core (pintado com a cor do time) — comportamento esperado, §6.
+ */
+export type EntityKind = 'player' | 'fighter';
 
 /** Estados de locomoção. Mapeados 1:1 para clipes de animação em `src/graphics/`. */
 export type LocomotionState = 'idle' | 'walk' | 'jump' | 'fall';
@@ -20,11 +24,18 @@ export type LocomotionState = 'idle' | 'walk' | 'jump' | 'fall';
 /** Variação do avatar padrão da plataforma. */
 export type AvatarVariant = 'male' | 'female';
 
-/** Estado macro da aplicação. */
-export type GameState = 'menu' | 'playing' | 'paused';
+/**
+ * Estado macro da aplicação.
+ *
+ * - `menu` — **catálogo** de jogos da plataforma;
+ * - `game-menu` — lobby/seletor de brigão do jogo aberto;
+ * - `playing`/`paused` — partida;
+ * - `results` — tela de fim de partida.
+ */
+export type GameState = 'menu' | 'game-menu' | 'playing' | 'paused' | 'results';
 
 /** Pedidos que a UI pode fazer ao orquestrador (main.ts). */
-export type UiAction = 'play' | 'pause' | 'resume' | 'menu';
+export type UiAction = 'play' | 'pause' | 'resume' | 'menu' | 'open-game' | 'pick-brawler';
 
 /**
  * Eixo de entrada virtual normalizado pela magnitude (toque/joystick).
@@ -33,6 +44,22 @@ export type UiAction = 'play' | 'pause' | 'resume' | 'menu';
 export interface InputAxis {
   readonly x: number;
   readonly y: number;
+}
+
+/** Time no 3v3. O jogador sempre começa no `blue`. */
+export type TeamId = 'blue' | 'red';
+
+/** Modo de jogo disponível. Por enquanto só o 3v3 por abates. */
+export type MatchModeId = 'briga';
+
+/** Linha da tabela de fim de partida (a UI não lê o core, então vem no payload). */
+export interface MatchScoreRow {
+  readonly id: string;
+  readonly name: string;
+  readonly team: TeamId;
+  readonly kills: number;
+  readonly deaths: number;
+  readonly isPlayer: boolean;
 }
 
 /** Gatilho de volume cruzado pelo corpo (a caixa em si vive no `CollisionWorld`). */
@@ -56,7 +83,7 @@ export interface CameraDistance {
 export interface GameEvents {
   // Aplicação
   'game:state': { state: GameState; previous: GameState };
-  'ui:request': { action: UiAction };
+  'ui:request': { action: UiAction; brawlerId?: string };
 
   // Loop (emitido apenas quando a simulação NÃO está pausada)
   'loop:tick': { dt: number; elapsed: number };
@@ -72,6 +99,38 @@ export interface GameEvents {
   'input:move': InputAxis;
   /** A UI de toque pede um pulo. O `InputManager` valida e então emite `input:jump`. */
   'input:jump-request': undefined;
+  /** A UI de toque (botão Atirar) pede um disparo — vale só no jogo de arena. */
+  'input:attack-request': undefined;
+
+  // Partida (BRIGA 3v3)
+  /** A partida começou a simular (spawns criados, relógio correndo). */
+  'match:started': { mode: MatchModeId; duration: number; targetKills: number };
+  /** Placar de abates mudou (também emitido uma vez no início). */
+  'match:score': { blue: number; red: number };
+  /** Relógio da partida: emitido quando o segundo inteiro muda. */
+  'match:clock': { secondsLeft: number; duration: number };
+  /** Fim de partida, com a tabela pronta para a tela de resultados. */
+  'match:ended': {
+    winner: TeamId | 'draw';
+    blue: number;
+    red: number;
+    seconds: number;
+    scoreboard: readonly MatchScoreRow[];
+  };
+  /** Um projétil acertou um lutador. */
+  'combat:hit': { target: string; by: string; damage: number; hp: number; maxHp: number };
+  /** Um lutador morreu (o placar já vem atualizado). */
+  'combat:kill': { victim: string; killer: string; blue: number; red: number };
+  /** Vida/munição/respawn do jogador — só quando muda. */
+  'player:vitals': {
+    hp: number;
+    maxHp: number;
+    ammo: number;
+    maxAmmo: number;
+    respawnIn: number;
+    kills: number;
+    deaths: number;
+  };
 
   // Mundo
   /**
