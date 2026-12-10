@@ -100,6 +100,7 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `entity:jumped` | `{ id }` | core | graphics (VFX/SFX) |
 | `entity:landed` | `{ id, impactSpeed }` | core | graphics (poeira, shake) |
 | `avatar:changed` | `{ id, variant: 'male' \| 'female' }` — pode chegar **antes** do spawn | ui | graphics (troca o modelo) |
+| `camera:distance` | `{ distance: number }` — câmera ↔ foco observado (m), já com o encurtamento por sólidos; só quando varia mais de **0,10 m** | core (`WorldSandbox`, após a câmera) | graphics (desvanece o avatar quando a câmera cola nele) |
 
 **Regras de evolução**
 
@@ -210,7 +211,9 @@ iluminação de arte) **adicionando filhos** à cena.
   câmera (`raycastDistance`, folga de 0,25 m). A posição interpolada também é grampeada, então a câmera
   não atravessa parede nem em deslocamento rápido. A prioridade é **nunca entrar no sólido**: se o
   obstáculo está mais perto que a distância confortável, a câmera cola no avatar (mínimo `0.15 m`) em vez
-  de ficar dentro da parede. No menu a órbita continua livre (enquadramento fixo).
+  de ficar dentro da parede. Como nessa hora o avatar enche a tela, o core publica `camera:distance`
+  (histerese de 10 cm) e o graphics desvanece o modelo — o core não sabe nada de material. No menu a órbita
+  continua livre (enquadramento fixo).
 - Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
   passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
 - **Sólidos móveis (plataformas/elevadores)**: `SolidBox.motion` = `{ axis: 'x' | 'y' | 'z', amplitude,

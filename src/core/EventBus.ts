@@ -35,6 +35,11 @@ export interface InputAxis {
   readonly y: number;
 }
 
+/** Distância câmera ↔ foco observado (m). Nunca negativa; vem do `OrbitCamera` já grampeada. */
+export interface CameraDistance {
+  readonly distance: number;
+}
+
 /**
  * MAPA DE EVENTOS — o contrato entre `core`, `graphics` e `ui`.
  * Payload `undefined` = evento sem dados (`bus.emit('input:jump')`).
@@ -64,6 +69,14 @@ export interface GameEvents {
   'input:jump-request': undefined;
 
   // Mundo
+  /**
+   * Distância efetiva entre a câmera e o ponto que ela observa (m), já descontado o
+   * encurtamento por sólidos. Emitido em jogo quando ela varia mais de `0,10 m`, não a cada
+   * quadro. O graphics usa isso para desvanecer o avatar quando a câmera cola nele
+   * (sugestão: opaco acima de `1,8 m`, transparente abaixo de `0,9 m`).
+   */
+  'camera:distance': CameraDistance;
+
   /**
    * A cena do core está montada. Emitido **uma vez**, em `WorldSandbox.init()` e
    * **antes** de `entity:spawned`, para o graphics montar cenário/céu/props.

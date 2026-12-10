@@ -67,6 +67,9 @@ export const DEBUG_NODE_PREFIX = 'debug:';
  * Ficam fora do corredor central (x ≈ 0) para nascer/correr em linha reta continuar livre.
  * Níveis de verdade serão montados pela camada de jogo sobre `addSolidBlock`.
  */
+/** Histerna do `camera:distance` (m): abaixo disso a mudança não interessa ao graphics. */
+const CAMERA_DISTANCE_DEADBAND = 0.1;
+
 const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
   { id: 'curb', center: [5.4, 0.14, -1.5], size: [2.8, 0.28, 1.4] }, // meio-fio de 0,28 m (sobe andando)
   { id: 'crate', center: [3, 0.4, -3], size: [1.2, 0.8, 1.2] }, // caixote de 0,8 m (pular em cima)
@@ -107,6 +110,8 @@ export class WorldSandbox implements Updatable {
   private readonly player: Entity;
   private readonly playerController: PlayerController;
   private readonly lookDelta: LookDelta = { yaw: 0, pitch: 0 };
+  /** Última distância de câmera publicada (m); `NaN` força a primeira emissão. */
+  private lastCameraDistance = Number.NaN;
   private mode: SandboxMode = 'menu';
   private initialized = false;
 
@@ -224,6 +229,19 @@ export class WorldSandbox implements Updatable {
     }
 
     this.orbit.update(dt, this.player.root.position, this.mode, elapsed);
+    this.publishCameraDistance();
+  }
+
+  /**
+   * Publica a distância câmera ↔ foco só quando ela muda de verdade (histerese de 10 cm):
+   * o graphics desvanece o avatar quando a câmera cola nele, e ninguém precisa de um
+   * evento por quadro.
+   */
+  private publishCameraDistance(): void {
+    const distance = this.orbit.distanceToFocus;
+    if (Math.abs(distance - this.lastCameraDistance) <= CAMERA_DISTANCE_DEADBAND) return;
+    this.lastCameraDistance = distance;
+    this.bus.emit('camera:distance', { distance });
   }
 
   /* ------------------------------ câmera ------------------------------- */

@@ -118,6 +118,14 @@ export class OrbitCamera {
     return this.distance;
   }
 
+  /**
+   * Distância real entre a câmera e o ponto observado (m), depois do encurtamento por
+   * sólidos. É o que o graphics usa para decidir se desvanece o avatar.
+   */
+  get distanceToFocus(): number {
+    return this.camera.position.distanceTo(this.lookTarget);
+  }
+
   /** Volta ao enquadramento padrão: atrás do jogador, olhando para o centro. */
   reset(): void {
     this.yaw = 0;
