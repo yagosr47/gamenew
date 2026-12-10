@@ -504,6 +504,42 @@ body.no-webgl .screen--menu .tagline::after {
   }
 }
 
+.toast {
+  position: absolute;
+  top: 1.1rem;
+  left: 50%;
+  padding: 0.55rem 1rem;
+  border-radius: 999px;
+  background: var(--glass);
+  border: 1px solid var(--glass-border);
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transform: translate(-50%, 0);
+  animation: toast-life 2.6s var(--ease) forwards;
+}
+
+@keyframes toast-life {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+  12%,
+  78% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -10px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

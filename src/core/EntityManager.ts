@@ -59,6 +59,16 @@ export class EntityManager {
     this.bus.emit('entity:state', { id: entity.id, state: next, previous });
   }
 
+  /**
+   * Devolve a entidade ao ponto inicial (usado quando ela cai fora do mundo) e anuncia
+   * `entity:respawned`. O corpo zera velocidade, apoio e estado de locomoção no `reset()`.
+   */
+  respawn(entity: Entity): void {
+    entity.reset();
+    this.setState(entity, 'fall'); // sai de idle/landed; o próximo passo resolve o resto
+    this.bus.emit('entity:respawned', { id: entity.id });
+  }
+
   /** Emite `entity:jumped`. */
   notifyJumped(entity: Entity): void {
     this.bus.emit('entity:jumped', { id: entity.id });

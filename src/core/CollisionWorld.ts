@@ -41,6 +41,44 @@ export interface SolidBoxOptions {
   motion?: SolidMotion;
 }
 
+/** Buraco no piso do mundo: dentro dele o piso **não** apoia (o corpo cai). */
+export interface GroundVoid {
+  readonly id: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface GroundVoidOptions {
+  /** Centro do buraco no plano X/Z (m). */
+  center: readonly [number, number];
+  /** Tamanho em X e Z (m) — precisa ser positivo. */
+  size: readonly [number, number];
+  /** Id legível opcional (padrão: `void-<n>`). */
+  id?: string;
+}
+
+/** Caixa de volume que **não colide**: serve para gatilhos (chegada, checkpoint, zona de perigo). */
+export interface TriggerBox {
+  readonly id: string;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface TriggerBoxOptions {
+  /** Centro da caixa (m, mundo). */
+  center: readonly [number, number, number];
+  /** Tamanho total (m) — precisa ser positivo nos três eixos. */
+  size: readonly [number, number, number];
+  /** Id legível opcional (padrão: `trigger-<n>`). */
+  id?: string;
+}
+
 export interface CollisionWorldOptions {
   /** Altura do piso infinito (m). Padrão: 0. */
   groundY?: number;
@@ -81,7 +119,11 @@ const MAX_PUSH_PASSES = 4;
 export class CollisionWorld {
   readonly groundY: number;
   private readonly boxes = new Map<string, SolidBoxState>();
+  private readonly triggers = new Map<string, TriggerBox>();
+  private readonly voids = new Map<string, GroundVoid>();
   private nextId = 1;
+  private nextTriggerId = 1;
+  private nextVoidId = 1;
 
   constructor(options: CollisionWorldOptions = {}) {
     this.groundY = options.groundY ?? 0;
@@ -184,6 +226,117 @@ export class CollisionWorld {
 
   clear(): void {
     this.boxes.clear();
+    this.triggers.clear();
+    this.voids.clear();
+  }
+
+  /* --------------------------- buracos no piso --------------------------- */
+
+  get voidCount(): number {
+    return this.voids.size;
+  }
+
+  /**
+   * Abre um buraco no piso: dentro dele `support` deixa de devolver o chão e o corpo cai.
+   * O corpo só perde o apoio quando a pegada inteira está sobre o buraco — na borda ele
+   * continua apoiado (nada de flutuar no ar com meio pé fora).
+   */
+  addVoid(options: GroundVoidOptions): string {
+    const [cx, cz] = options.center;
+    const [sx, sz] = options.size;
+    if (!(sx > 0 && sz > 0)) throw new Error('[CollisionWorld] `size` de buraco precisa ser positivo em X e Z.');
+
+    const id = options.id ?? `void-${this.nextVoidId++}`;
+    if (this.voids.has(id)) throw new Error(`[CollisionWorld] Já existe um buraco com id "${id}".`);
+
+    this.voids.set(id, {
+      id,
+      minX: cx - sx / 2,
+      maxX: cx + sx / 2,
+      minZ: cz - sz / 2,
+      maxZ: cz + sz / 2,
+    });
+    return id;
+  }
+
+  removeVoid(id: string): boolean {
+    return this.voids.delete(id);
+  }
+
+  /** Buracos registrados (somente leitura). */
+  allVoids(): GroundVoid[] {
+    return [...this.voids.values()];
+  }
+
+  /** `true` se a pegada do corpo está **inteira** sobre um buraco (piso não apoia). */
+  private isOverVoid(x: number, z: number, radius: number): boolean {
+    if (this.voids.size === 0) return false;
+    for (const v of this.voids.values()) {
+      if (v.minX <= x - radius && v.maxX >= x + radius && v.minZ <= z - radius && v.maxZ >= z + radius) return true;
+    }
+    return false;
+  }
+
+  /* ------------------------------- gatilhos ------------------------------- */
+
+  get triggerCount(): number {
+    return this.triggers.size;
+  }
+
+  /** Gatilhos registrados (somente leitura). */
+  allTriggers(): TriggerBox[] {
+    return [...this.triggers.values()];
+  }
+
+  /**
+   * Adiciona uma caixa de gatilho (sem colisão) e retorna o id usado.
+   * Gatilhos não interagem com `support`/`ceilingHeight`/`pushOutOfSolids`.
+   */
+  addTrigger(options: TriggerBoxOptions): string {
+    const [cx, cy, cz] = options.center;
+    const [sx, sy, sz] = options.size;
+    if (!(sx > 0 && sy > 0 && sz > 0)) {
+      throw new Error('[CollisionWorld] `size` de gatilho precisa ser positivo nos três eixos.');
+    }
+
+    const id = options.id ?? `trigger-${this.nextTriggerId++}`;
+    if (this.triggers.has(id)) throw new Error(`[CollisionWorld] Já existe um gatilho com id "${id}".`);
+    if (this.boxes.has(id)) throw new Error(`[CollisionWorld] "${id}" já é um sólido.`);
+
+    this.triggers.set(id, {
+      id,
+      minX: cx - sx / 2,
+      maxX: cx + sx / 2,
+      minY: cy - sy / 2,
+      maxY: cy + sy / 2,
+      minZ: cz - sz / 2,
+      maxZ: cz + sz / 2,
+    });
+    return id;
+  }
+
+  removeTrigger(id: string): boolean {
+    return this.triggers.delete(id);
+  }
+
+  /**
+   * Ids dos gatilhos que **sobrepõem** o prisma do corpo (raio em X/Z, `minY..maxY` em Y).
+   * A sobreposição precisa passar de `EPSILON` em todos os eixos, então encostar na face
+   * não conta — evita piscar `entered`/`exited` quando o corpo desliza na borda.
+   */
+  triggerIdsInside(x: number, z: number, radius: number, minY: number, maxY: number): string[] {
+    const ids: string[] = [];
+    const bodyMinX = x - radius;
+    const bodyMaxX = x + radius;
+    const bodyMinZ = z - radius;
+    const bodyMaxZ = z + radius;
+    for (const trigger of this.triggers.values()) {
+      if (Math.min(bodyMaxX, trigger.maxX) - Math.max(bodyMinX, trigger.minX) <= EPSILON) continue;
+      if (Math.min(bodyMaxZ, trigger.maxZ) - Math.max(bodyMinZ, trigger.minZ) <= EPSILON) continue;
+      if (Math.min(maxY, trigger.maxY) - Math.max(minY, trigger.minY) <= EPSILON) continue;
+      ids.push(trigger.id);
+    }
+    return ids.sort();
   }
 
   /**
@@ -200,7 +353,8 @@ export class CollisionWorld {
    * É esse id que permite carregar o corpo quando a plataforma se move.
    */
   support(x: number, z: number, radius: number, maxTopY: number): { height: number; id: string | null } {
-    let height = this.groundY;
+    // Sobre um buraco não há chão: `-Infinity` garante que nada apoie e o corpo caia.
+    let height = this.isOverVoid(x, z, radius) ? Number.NEGATIVE_INFINITY : this.groundY;
     let id: string | null = null;
     for (const box of this.boxes.values()) {
       if (!overlapsColumn(box, x, z, radius)) continue;

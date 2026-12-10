@@ -54,6 +54,20 @@ export class PortalUI {
     return this.avatar;
   }
 
+  /**
+   * Aviso passageiro no topo da tela (chegada do percurso, respawn). Some sozinho: a
+   * remoção vem do `animationend` do CSS, sem `setTimeout` (regra do §7).
+   */
+  notify(message: string): void {
+    const toast = el('div', { class: 'toast', role: 'status' }, [message]);
+    toast.addEventListener('animationend', () => toast.remove());
+    this.root.append(toast);
+
+    // No máximo 3 na tela; os antigos saem para não empilhar.
+    const toasts = [...this.root.querySelectorAll('.toast')];
+    for (const old of toasts.slice(0, Math.max(toasts.length - 3, 0))) old.remove();
+  }
+
   /** Anuncia a escolha atual — chame antes do spawn do jogador para evitar trocar o modelo duas vezes. */
   announceAvatar(): void {
     this.bus.emit('avatar:changed', { id: this.config.playerId, variant: this.avatar });

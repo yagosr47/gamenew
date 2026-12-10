@@ -35,6 +35,11 @@ export interface InputAxis {
   readonly y: number;
 }
 
+/** Gatilho de volume cruzado pelo corpo (a caixa em si vive no `CollisionWorld`). */
+export interface TriggerCrossed {
+  readonly id: string;
+}
+
 /** Distância câmera ↔ foco observado (m). Nunca negativa; vem do `OrbitCamera` já grampeada. */
 export interface CameraDistance {
   readonly distance: number;
@@ -69,6 +74,15 @@ export interface GameEvents {
   'input:jump-request': undefined;
 
   // Mundo
+  /**
+   * O corpo **entrou** numa caixa de gatilho (volume sem colisão, ver `CollisionWorld`).
+   * Só o jogador é testado na Fase 0. Emitido uma vez por entrada — quem precisa do
+   * significado (chegada, checkpoint, perigo) mapeia o `id`.
+   */
+  'trigger:entered': TriggerCrossed;
+  /** O corpo **saiu** da caixa de gatilho. Pareado com `trigger:entered`. */
+  'trigger:exited': TriggerCrossed;
+
   /**
    * Distância efetiva entre a câmera e o ponto que ela observa (m), já descontado o
    * encurtamento por sólidos. Emitido em jogo quando ela varia mais de `0,10 m`, não a cada
@@ -106,6 +120,8 @@ export interface GameEvents {
   'entity:state': { id: string; state: LocomotionState; previous: LocomotionState };
   'entity:jumped': { id: string };
   'entity:landed': { id: string; impactSpeed: number };
+  /** O corpo caiu fora do mundo e voltou ao ponto inicial (`EntityManager.respawn`). */
+  'entity:respawned': { id: string };
 
   // Aparência (escolhida na UI, aplicada pelo graphics; pode chegar antes do spawn)
   'avatar:changed': { id: string; variant: AvatarVariant };

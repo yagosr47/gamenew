@@ -101,6 +101,9 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `entity:landed` | `{ id, impactSpeed }` | core | graphics (poeira, shake) |
 | `avatar:changed` | `{ id, variant: 'male' \| 'female' }` — pode chegar **antes** do spawn | ui | graphics (troca o modelo) |
 | `camera:distance` | `{ distance: number }` — câmera ↔ foco observado (m), já com o encurtamento por sólidos; só quando varia mais de **0,10 m** | core (`WorldSandbox`, após a câmera) | graphics (desvanece o avatar quando a câmera cola nele) |
+| `trigger:entered` | `{ id }` — o jogador **entrou** numa caixa de gatilho (volume sem colisão) | core (`WorldSandbox`, 1× por entrada) | jogo/UI (mapeia o `id`: chegada, checkpoint, perigo) |
+| `trigger:exited` | `{ id }` — saiu da caixa (pareado com `trigger:entered`) | core (`WorldSandbox`) | jogo/UI |
+| `entity:respawned` | `{ id }` — o corpo caiu fora do mundo e voltou ao início | core (`EntityManager.respawn`) | jogo/UI (aviso, VFX) |
 
 **Regras de evolução**
 
@@ -154,6 +157,8 @@ iluminação de arte) **adicionando filhos** à cena.
 | Luzes | `HemisphereLight`, luz-chave (com sombra), preenchimento e contraluz são **do core** (garantem legibilidade do avatar). O `GFX` pode adicionar luzes de arte, mas não deve apagar as do core sem avisar o `MEC`. |
 | Câmera e render | Câmera, renderer e loop continuam no core/`main.ts`. O `GFX` não cria câmera nem renderer. |
 | Sólidos (colisão) | Blocos AABB são **do core** (`CollisionWorld`). `WorldSandbox.addSolidBlock({ center, size, id?, motion? })` cria colisão + malha `debug:solid-<id>`; `removeSolidBlock(id)` remove as duas. O `GFX` pode esconder a malha (`debug:`), mas a colisão continua valendo. Com `motion`, o bloco vira plataforma móvel (ver §7). |
+| Gatilhos | `addTriggerBox({ id, center, size })` cria um volume **sem colisão** + wireframe `debug:trigger-<id>`; `removeTriggerBox(id)` remove os dois. O jogador dispara `trigger:entered`/`trigger:exited` (uma vez por travessia). `GFX` pode substituir o wireframe. |
+| Buracos no piso | `addPit({ id, center: [x, z], size: [sx, sz] })` abre um buraco (o piso não apoia) + poço visual `debug:pit-<id>`. Quem cai abaixo de `y = −2` volta ao início (`entity:respawned`). |
 
 ### 5.2 Nível de teste (conteúdo do sandbox)
 
@@ -175,10 +180,13 @@ O `WorldSandbox` monta um nível mínimo com `addSolidBlock` — é o que valida
 | `course-high` | `[-13.5, 0.6, 16]` 3×1,2×3 | 1,2 m: só com pulo, nunca pelo degrau |
 | `course-bridge` | `[-9.75, 0.6, 16]` 4,5×1,2×**0,5** | ponte estreita (equilíbrio) |
 | `course-finish` | `[-6.5, 0.6, 16]` 2×1,2×2 | fim do percurso, 1,2 m acima do chão |
+| `course-pit` | buraco em `x −12,3..−9,95`, `z 10,6..13,4` | sob o vão: cair = respawn, não só voltar andando |
+| `course-goal` | gatilho `[-6.5, 2.25, 16]` 2×2,3×2 | chegada: emite `trigger:entered`/`exited` |
 
-Percurso: chão → escada → (vão de 2,25 m, só passando com pulo) → ilha → plataforma de 1,2 m → ponte de
-0,5 m → plataforma final. Medido em headless: pico do pulo 1,27–1,33 m, ponte atravessada com desvio
-lateral **0 m**, 6000 quadros de jogo aleatório no nível com 0 penetração de corpo/câmera.
+Percurso: chão → escada → (vão de 2,25 m sobre o **poço**, só passando com pulo) → ilha → plataforma de
+1,2 m → ponte de 0,5 m → plataforma final (gatilho de chegada). Medido em headless: pico do pulo
+1,27–1,33 m, ponte atravessada com desvio lateral **0 m**, 6000 quadros de jogo aleatório no nível com 0
+penetração de corpo/câmera, queda no poço → respawn no quadro 28.
 
 ---
 
@@ -243,6 +251,12 @@ lateral **0 m**, 6000 quadros de jogo aleatório no nível com 0 penetração de
   (`Entity.setPlaceholderOpacity`: opacidade, `transparent`, `depthWrite` e `castShadow`, **nunca**
   `visible`). O graphics aplica o mesmo critério no modelo real quando o placeholder já foi trocado. No
   menu a órbita continua livre (enquadramento fixo).
+- **Buraco no piso**: `CollisionWorld.addVoid` marca uma área onde `support` devolve `-Infinity` em vez do
+  chão, então o corpo cai. Só perde o apoio quando a **pegada inteira** está sobre o buraco — na borda ele
+  continua de pé (nada de flutuar com meio pé fora).
+- **Queda fora do mundo**: abaixo de `y = −2` o `WorldSandbox` chama `EntityManager.respawn`, que reseta o
+  corpo (posição, velocidade, apoio) e emite `entity:respawned`; a câmera dá `snap` no mesmo quadro para
+  não virar um voo de 20 m. A regra é do sandbox (jogo), não do `KinematicBody`.
 - Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
   passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
 - **Sólidos móveis (plataformas/elevadores)**: `SolidBox.motion` = `{ axis: 'x' | 'y' | 'z', amplitude,

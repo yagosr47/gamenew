@@ -3,10 +3,14 @@ import {
   Color,
   CylinderGeometry,
   DirectionalLight,
+  DoubleSide,
+  EdgesGeometry,
   Fog,
   GridHelper,
   Group,
   HemisphereLight,
+  LineBasicMaterial,
+  LineSegments,
   Mesh,
   MeshStandardMaterial,
   PlaneGeometry,
@@ -24,6 +28,13 @@ import { OrbitCamera } from './OrbitCamera';
 import { PlayerController } from './PlayerController';
 
 export type SandboxMode = 'menu' | 'play';
+
+/** Caixa de gatilho do nível: volume **sem colisão** + wireframe provisório (`debug:`). */
+export interface TriggerBlockOptions {
+  id: string;
+  center: readonly [number, number, number];
+  size: readonly [number, number, number];
+}
 
 /** Bloco sólido de depuração/level: colisão (AABB) + malha provisória. */
 export interface SolidBlockOptions {
@@ -67,6 +78,17 @@ export const DEBUG_NODE_PREFIX = 'debug:';
  * Ficam fora do corredor central (x ≈ 0) para nascer/correr em linha reta continuar livre.
  * Níveis de verdade serão montados pela camada de jogo sobre `addSolidBlock`.
  */
+/** Buraco no piso do nível: `center`/`size` em X/Z (m) — o poço visual desce `PIT_DEPTH`. */
+const PIT_BLOCKS: ReadonlyArray<{ id: string; center: readonly [number, number]; size: readonly [number, number] }> = [
+  // Sob o vão do percurso: cair aqui custa um respawn, não só andar de volta.
+  { id: 'course-pit', center: [-11.125, 12], size: [2.35, 2.8] },
+];
+/** Profundidade do poço visual (m). A colisão real é o respawn, não o fundo. */
+const PIT_DEPTH = 6;
+
+/** Abaixo desta altura (m) o corpo caiu fora do mundo e volta ao início. */
+const RESPAWN_Y = -2;
+
 /** Histerna do `camera:distance` (m): abaixo disso a mudança não interessa ao graphics. */
 const CAMERA_DISTANCE_DEADBAND = 0.1;
 /** Faixa de `camera:distance` em que o avatar some (m): opaco acima de FAR, invisível em NEAR. */
@@ -102,6 +124,12 @@ const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
   { id: 'course-finish', center: [-6.5, 0.6, 16], size: [2, 1.2, 2] }, // plataforma final
 ];
 
+/** Gatilhos do nível (não colidem): só informam `trigger:entered`/`trigger:exited`. */
+const DEBUG_TRIGGER_BLOCKS: readonly TriggerBlockOptions[] = [
+  // Chegada do percurso: cobre o topo da plataforma final (1,2 m até 3,4 m).
+  { id: 'course-goal', center: [-6.5, 2.25, 16], size: [2, 2.3, 2] },
+];
+
 /**
  * Cena mínima de testes: ambiente, câmera e entidades.
  *
@@ -128,6 +156,9 @@ export class WorldSandbox implements Updatable {
   private readonly solidMeshes = new Map<string, Mesh>();
   /** Blocos com `motion`: a malha precisa acompanhar a colisão a cada quadro. */
   private readonly movingSolidIds = new Set<string>();
+  private readonly triggerMeshes = new Map<string, LineSegments>();
+  /** Gatilhos em que o jogador está agora (para emitir entered/exited uma vez cada). */
+  private readonly activeTriggers = new Set<string>();
   private readonly entities: EntityManager;
   private readonly player: Entity;
   private readonly playerController: PlayerController;
@@ -248,6 +279,15 @@ export class WorldSandbox implements Updatable {
     // 2) corpos (o jogador consome o delta no início do próprio passo).
     this.playerController.update(dt);
 
+    // 3) caiu fora do mundo? volta ao início (regra de jogo do sandbox, não do corpo).
+    if (this.player.root.position.y < RESPAWN_Y) {
+      this.entities.respawn(this.player);
+      this.snapCamera();
+    }
+
+    // 4) gatilhos de volume (sem colisão): entrou/saiu uma vez cada.
+    this.updateTriggers();
+
     // Arraste/zoom (só em jogo: no menu a órbita é automática).
     const look = this.input.consumeLook(this.lookDelta);
     const zoom = this.input.consumeZoom();
@@ -293,6 +333,8 @@ export class WorldSandbox implements Updatable {
     this.buildDebugGround();
 
     for (const block of DEBUG_SOLID_BLOCKS) this.addSolidBlock(block);
+    for (const trigger of DEBUG_TRIGGER_BLOCKS) this.addTriggerBox(trigger);
+    for (const pit of PIT_BLOCKS) this.addPit(pit);
   }
 
   /**
@@ -370,6 +412,74 @@ export class WorldSandbox implements Updatable {
   }
 
   /** Mantém as malhas `debug:solid-*` das plataformas móveis na posição da colisão. */
+  /**
+   * Abre um buraco no piso (o corpo cai) e monta o poço visual `debug:pit-<id>`.
+   * O fundo do poço é só arte: quem devolve o jogador é a regra de respawn do `update`.
+   */
+  addPit(options: { id: string; center: readonly [number, number]; size: readonly [number, number] }): string {
+    const id = this.collision.addVoid({ center: options.center, size: options.size, id: options.id });
+    const well = new Mesh(
+      new BoxGeometry(options.size[0], PIT_DEPTH, options.size[1]),
+      new MeshStandardMaterial({ color: 0x05070c, roughness: 1, metalness: 0, side: DoubleSide }),
+    );
+    // Topo 1 cm acima do chão: cobre o plano sem z-fighting e lê como buraco de cima.
+    well.position.set(options.center[0], -PIT_DEPTH / 2 + 0.01, options.center[1]);
+    this.markDebug(well, `pit-${id}`);
+    this.scene.add(well);
+    return id;
+  }
+
+  /**
+   * Cria um gatilho de volume (sem colisão) e o wireframe `debug:trigger-<id>`.
+   * O jogador disparando `trigger:entered`/`trigger:exited`; quem consome mapeia o `id`.
+   */
+  addTriggerBox(options: TriggerBlockOptions): string {
+    const id = this.collision.addTrigger({ center: options.center, size: options.size, id: options.id });
+    const mesh = new LineSegments(
+      new EdgesGeometry(new BoxGeometry(options.size[0], options.size[1], options.size[2])),
+      triggerDebugMaterial(),
+    );
+    mesh.position.set(options.center[0], options.center[1], options.center[2]);
+    this.markDebug(mesh, `trigger-${id}`);
+    this.scene.add(mesh);
+    this.triggerMeshes.set(id, mesh);
+    return id;
+  }
+
+  /** Remove o gatilho e o wireframe (também esquece o estado "dentro"). */
+  removeTriggerBox(id: string): boolean {
+    const mesh = this.triggerMeshes.get(id);
+    if (mesh) {
+      this.scene.remove(mesh);
+      mesh.geometry.dispose();
+      this.triggerMeshes.delete(id);
+    }
+    this.activeTriggers.delete(id);
+    return this.collision.removeTrigger(id);
+  }
+
+  private updateTriggers(): void {
+    const { position } = this.player.body;
+    const inside = this.collision.triggerIdsInside(
+      position.x,
+      position.z,
+      PLAYER_DIMENSIONS.radius,
+      position.y,
+      position.y + PLAYER_DIMENSIONS.height,
+    );
+
+    for (const id of inside) {
+      if (this.activeTriggers.has(id)) continue;
+      this.activeTriggers.add(id);
+      this.bus.emit('trigger:entered', { id });
+    }
+    for (const id of [...this.activeTriggers]) {
+      if (inside.includes(id)) continue;
+      this.activeTriggers.delete(id);
+      this.bus.emit('trigger:exited', { id });
+    }
+  }
+
   private syncMovingSolidMeshes(): void {
     for (const id of this.movingSolidIds) {
       const mesh = this.solidMeshes.get(id);
@@ -400,6 +510,14 @@ export class WorldSandbox implements Updatable {
 }
 
 let solidMaterial: MeshStandardMaterial | null = null;
+
+let triggerMaterial: LineBasicMaterial | null = null;
+
+/** Material único dos wireframes de gatilho (âmbar, sem luz, substituível pelo GFX). */
+function triggerDebugMaterial(): LineBasicMaterial {
+  triggerMaterial ??= new LineBasicMaterial({ color: 0xffb547, transparent: true, opacity: 0.55 });
+  return triggerMaterial;
+}
 
 /** Material único das malhas provisórias de bloco (menos materiais/draw calls). */
 function solidDebugMaterial(): MeshStandardMaterial {

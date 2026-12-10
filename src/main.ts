@@ -97,6 +97,12 @@ function bootstrap(): void {
     }
   });
 
+  // Conteúdo do nível: o core só informa o id do gatilho; o significado é da camada de jogo.
+  bus.on('trigger:entered', ({ id }) => {
+    if (id === 'course-goal') ui.notify('Percurso concluído!');
+  });
+  bus.on('entity:respawned', () => ui.notify('Você caiu — de volta ao início'));
+
   bus.on('input:pause-toggle', () => {
     if (state === 'playing') setState('paused');
     else if (state === 'paused') setState('playing');
