@@ -177,6 +177,7 @@ body {
   color: var(--ink);
   cursor: pointer;
   user-select: none;
+  touch-action: manipulation; /* sem zoom de duplo-toque nos botões */
   transition:
     transform 0.18s var(--ease),
     background-color 0.18s var(--ease),
@@ -342,6 +343,7 @@ kbd {
   font-size: 0.78rem;
   color: var(--ink-dim);
   white-space: nowrap;
+  pointer-events: none;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
@@ -401,7 +403,8 @@ kbd {
   position: absolute;
   left: max(1.25rem, env(safe-area-inset-left));
   bottom: max(1.5rem, env(safe-area-inset-bottom));
-  width: clamp(7rem, 26vw, 9.5rem);
+  /* min(vw, vh): em celular deitado o joystick não come metade da tela. */
+  width: clamp(6.5rem, min(26vw, 26vh), 9.5rem);
   aspect-ratio: 1;
   pointer-events: auto;
   touch-action: none;
@@ -439,7 +442,7 @@ kbd {
   position: absolute;
   right: max(1.5rem, env(safe-area-inset-right));
   bottom: max(2rem, env(safe-area-inset-bottom));
-  width: clamp(4.5rem, 16vw, 6rem);
+  width: clamp(4.25rem, min(16vw, 16vh), 6rem);
   aspect-ratio: 1;
   padding: 0;
   border-radius: 50%;

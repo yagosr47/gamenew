@@ -7,6 +7,11 @@ export interface OrbitCameraOptions {
   fov?: number;
   /** Raio da órbita em jogo (m). */
   distance?: number;
+  /** Limites do zoom (m). */
+  minDistance?: number;
+  maxDistance?: number;
+  /** Sensibilidade do zoom por "passo" (roda do mouse / pinça). */
+  zoomRate?: number;
   /** Elevação inicial em jogo (rad). */
   pitch?: number;
   minPitch?: number;
@@ -28,6 +33,9 @@ export interface OrbitCameraOptions {
 const DEFAULTS = {
   fov: 55,
   distance: 8.6,
+  minDistance: 4.8,
+  maxDistance: 13,
+  zoomRate: 0.12,
   pitch: 0.4,
   minPitch: 0.06,
   maxPitch: 1.15,
@@ -48,6 +56,7 @@ const MIN_CAMERA_HEIGHT = 0.45;
  * Câmera de terceira pessoa: orbita o jogador em torno de si.
  *
  * - `rotate()` recebe o arraste de `InputManager.consumeLook()` (radianos, já com sinal).
+ * - `zoom()` recebe o impulso de `InputManager.consumeZoom()` (roda do mouse/pinça).
  * - `resolveMoveDirection()` converte o eixo de entrada em direção de mundo relativa à
  *   câmera — é isso que faz "W" significar "para dentro da tela" em qualquer ângulo.
  * - No menu a câmera ignora o arraste e orbita sozinha (`update` com modo `menu`).
@@ -64,18 +73,38 @@ export class OrbitCamera {
   /** Ângulo em torno de +Y. 0 = câmera em +Z (atrás do "norte" da cena). */
   private yaw = 0;
   private pitch: number;
+  private distance: number;
 
   constructor(options: OrbitCameraOptions = {}) {
     this.options = { ...DEFAULTS, ...options };
     this.pitch = this.options.pitch;
+    this.distance = this.options.distance;
     this.camera = new PerspectiveCamera(this.options.fov, 1, 0.1, 400);
+  }
+
+  /** Distância atual da órbita (m) — útil para depuração/HUD. */
+  get orbitDistance(): number {
+    return this.distance;
   }
 
   /** Volta ao enquadramento padrão: atrás do jogador, olhando para o centro. */
   reset(): void {
     this.yaw = 0;
     this.pitch = this.options.pitch;
+    this.distance = this.options.distance;
     this.lookTarget.set(0, 0, 0);
+  }
+
+  /**
+   * Aproxima/afasta a câmera. `impulse` é contínuo e aditivo (1 ≈ um "clique" da roda
+   * do mouse): positivo aproxima, negativo afasta. Exponencial para o zoom ser uniforme
+   * em qualquer distância, com limites `minDistance`..`maxDistance`.
+   */
+  zoom(impulse: number): void {
+    if (impulse === 0) return;
+    const factor = Math.exp(-impulse * this.options.zoomRate);
+    const { minDistance, maxDistance } = this.options;
+    this.distance = Math.min(Math.max(this.distance * factor, minDistance), maxDistance);
   }
 
   /** Gira a órbita. `yaw` positivo gira a câmera para a esquerda do jogador. */
@@ -134,9 +163,9 @@ export class OrbitCamera {
   private computeOrbitPosition(target: Vector3, out: Vector3): Vector3 {
     const cosPitch = Math.cos(this.pitch);
     return out.set(
-      target.x + Math.sin(this.yaw) * this.options.distance * cosPitch,
-      target.y + Math.sin(this.pitch) * this.options.distance,
-      target.z + Math.cos(this.yaw) * this.options.distance * cosPitch,
+      target.x + Math.sin(this.yaw) * this.distance * cosPitch,
+      target.y + Math.sin(this.pitch) * this.distance,
+      target.z + Math.cos(this.yaw) * this.distance * cosPitch,
     );
   }
 

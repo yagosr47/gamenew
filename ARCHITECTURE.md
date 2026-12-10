@@ -185,6 +185,8 @@ iluminação de arte) **adicionando filhos** à cena.
 - **Proibido** em gameplay: `setTimeout`/`setInterval`, `Date.now()`, `performance.now()` direto — eles ignoram a pausa.
 - `dt` é limitado a `0.1 s` (`GameLoop.maxDelta`) para evitar túneis/teleportes após travadas.
 - Suavizações usam forma independente de FPS: `1 - Math.exp(-taxa * dt)`.
+- "Game feel" do pulo em `PLAYER_TUNING`: `coyoteTime` (perdão após sair do chão) e `jumpBuffer`
+  (toque guardado até poder pular). Ambos são contadores em segundos, decrementados com `dt`
 - Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
 
 ---
@@ -198,8 +200,10 @@ iluminação de arte) **adicionando filhos** à cena.
   Ela **não** implementa movimento: publica `input:move` / `input:jump-request`, e o `InputManager`
   resolve tudo no mesmo `getMoveAxis()` / `consumeJump()` do teclado. O pulo continua *edge-triggered*.
 - **Câmera**: arraste com mouse/dedo sobre o canvas gira a órbita (`InputManager.consumeLook` →
-  `OrbitCamera.rotate`). O movimento WASD/toque é **relativo à câmera**
-  (`OrbitCamera.resolveMoveDirection`). No menu a órbita é automática e o arraste é ignorado.
+  `OrbitCamera.rotate`); roda do mouse e pinça de dois dedos dão zoom (`consumeZoom` →
+  `OrbitCamera.zoom`, distância limitada a 4,8–13 m). O movimento WASD/toque é **relativo à
+  câmera** (`OrbitCamera.resolveMoveDirection`). No menu a órbita é automática e o arraste/zoom
+  são ignorados.
 - Máquina de estados da aplicação vive **somente** em `main.ts`: `menu → playing ⇄ paused → menu`.
 - Pausa automática: `ESC`/`P`, saída da tela cheia, aba oculta.
 - A UI **não** chama sistemas diretamente: emite `ui:request` e reage a `game:state`.

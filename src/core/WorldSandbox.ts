@@ -39,6 +39,13 @@ export const PLAYER_TUNING = {
   gravity: 24,
   turnSpeed: 12,
   walkThreshold: 0.4,
+  /**
+   * Perdão de tempo (s) para pular depois de sair do chão.
+   * Torna o pulo confiável perto de bordas e no toque (onde o dedo chega tarde).
+   */
+  coyoteTime: 0.12,
+  /** Tempo (s) que um toque de pulo fica guardado esperando o jogador pousar. */
+  jumpBuffer: 0.12,
 } as const;
 
 /** Dimensões do placeholder (cápsula). Modelos reais devem seguir: origem nos pés, altura ~1.6 m. */
@@ -83,6 +90,10 @@ export class WorldSandbox implements Updatable {
   private readonly groundSize: number;
   private readonly lookDelta: LookDelta = { yaw: 0, pitch: 0 };
   private readonly moveDirection = new Vector3();
+  /** Tempo restante (s) de "coyote" — ver `PLAYER_TUNING.coyoteTime`. */
+  private coyoteTimer = 0;
+  /** Tempo restante (s) de um pulo guardado — ver `PLAYER_TUNING.jumpBuffer`. */
+  private jumpBufferTimer = 0;
   private mode: SandboxMode = 'menu';
   private initialized = false;
 
@@ -132,6 +143,8 @@ export class WorldSandbox implements Updatable {
     root.rotation.set(0, 0, 0);
     velocity.set(0, 0, 0);
     this.player.grounded = true;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
     this.setState('idle');
     this.snapCamera();
   }
@@ -144,9 +157,13 @@ export class WorldSandbox implements Updatable {
   update(dt: number, elapsed: number): void {
     this.simulatePlayer(dt);
 
-    // Arraste de mouse/dedo (só em jogo: no menu a órbita é automática).
+    // Arraste/zoom (só em jogo: no menu a órbita é automática).
     const look = this.input.consumeLook(this.lookDelta);
-    if (this.mode === 'play') this.orbit.rotate(look.yaw, look.pitch);
+    const zoom = this.input.consumeZoom();
+    if (this.mode === 'play') {
+      this.orbit.rotate(look.yaw, look.pitch);
+      this.orbit.zoom(zoom);
+    }
 
     this.orbit.update(dt, this.player.root.position, this.mode, elapsed);
   }
@@ -200,9 +217,19 @@ export class WorldSandbox implements Updatable {
     velocity.x += (targetVx - velocity.x) * blend;
     velocity.z += (targetVz - velocity.z) * blend;
 
-    if (playing && this.input.consumeJump() && this.player.grounded) {
+    // Confiabilidade do pulo: guarda o toque (`jumpBuffer`) e tolera alguns
+    // milissegundos fora do chão (`coyoteTime`). Ambos usam só `dt` — nunca relógio.
+    if (playing && this.input.consumeJump()) this.jumpBufferTimer = tuning.jumpBuffer;
+    this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+    this.coyoteTimer = this.player.grounded
+      ? tuning.coyoteTime
+      : Math.max(0, this.coyoteTimer - dt);
+
+    if (playing && this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
       velocity.y = tuning.jumpSpeed;
       this.player.grounded = false;
+      this.jumpBufferTimer = 0;
+      this.coyoteTimer = 0;
       this.bus.emit('entity:jumped', { id: this.player.id });
     }
 

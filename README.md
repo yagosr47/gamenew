@@ -14,7 +14,12 @@ npm run build        # typecheck + build em dist/
 npm run check:arch   # valida as fronteiras do ARCHITECTURE.md
 ```
 
-Controles: **WASD/Setas** mover · **Espaço** pular · **ESC** pausar.
+Controles: **WASD/Setas** mover · **Espaço** pular · **arrastar** girar a câmera ·
+**roda do mouse/pinça** zoom · **ESC** pausar.
+
+No celular aparecem sozinhos o **joystick** (esquerda) e o botão **Pular** (direita).
+Para testar a interface de toque no desktop, abra com `?touch` na URL
+(ex.: `http://localhost:5173/?touch`).
 
 ## Publicação
 

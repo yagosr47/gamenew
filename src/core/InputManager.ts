@@ -37,6 +37,12 @@ export interface InputManagerOptions {
 }
 
 const DEFAULT_LOOK_SENSITIVITY = 0.005;
+/** Delta de roda do mouse que equivale a um "passo" de zoom. */
+const WHEEL_DELTA = 100;
+/** Pixels de abertura/fechamento dos dedos que equivalem a um "passo" de zoom. */
+const PINCH_PIXELS_PER_STEP = 80;
+/** Teto do impulso de zoom acumulado por leitura (evita saltos após travadas). */
+const MAX_ZOOM_IMPULSE = 4;
 
 const GAMEPLAY_CODES: ReadonlySet<string> = new Set(
   (Object.keys(KEY_BINDINGS) as InputAction[])
@@ -55,7 +61,8 @@ const JUMP_CODES: ReadonlySet<string> = new Set(KEY_BINDINGS.jump);
  *   `input:move` / `input:jump-request` e o eixo virtual entra exatamente no mesmo
  *   `getMoveAxis()` / `consumeJump()` usado pelo teclado. Nenhuma lógica é duplicada.
  * - **Câmera**: arraste com mouse/dedo sobre `lookSurface` acumula um delta lido por
- *   `consumeLook()` (quem gira a câmera é o `WorldSandbox`).
+ *   `consumeLook()` (quem gira a câmera é o `WorldSandbox`). Roda do mouse e pinça de
+ *   dois dedos acumulam zoom em `consumeZoom()`.
  *
  * - Enquanto desabilitado (menu/pausa), ignora entradas de gameplay e não bloqueia a página.
  * - O pulo é "edge-triggered": `consumeJump()` devolve true uma única vez por toque.
@@ -70,9 +77,11 @@ export class InputManager {
 
   private virtualAxis: MoveAxis = { x: 0, y: 0 };
   private readonly lookDelta: LookDelta = { yaw: 0, pitch: 0 };
-  private lookPointerId: number | null = null;
-  private lookPointerX = 0;
-  private lookPointerY = 0;
+  /** Dedos/botões ativos sobre a superfície da câmera, por `pointerId`. */
+  private readonly lookPointers = new Map<number, { x: number; y: number }>();
+  /** Abertura atual entre os dois primeiros dedos (px); 0 = sem pinça. */
+  private pinchDistance = 0;
+  private zoomImpulse = 0;
 
   private enabled = false;
   private jumpQueued = false;
@@ -95,6 +104,7 @@ export class InputManager {
     surface?.addEventListener('pointerup', this.onPointerUp);
     surface?.addEventListener('pointercancel', this.onPointerUp);
     surface?.addEventListener('lostpointercapture', this.onPointerUp);
+    surface?.addEventListener('wheel', this.onWheel, { passive: false });
 
     // Toque → mesma lógica. A UI só publica intenção; o estado vive aqui.
     this.unsubscribers.push(
@@ -112,9 +122,9 @@ export class InputManager {
     return this.enabled;
   }
 
-  /** true quando a superfície de câmera está sendo arrastada. */
+  /** true quando a superfície de câmera está sendo tocada/arrastada. */
   get isLooking(): boolean {
-    return this.lookPointerId !== null;
+    return this.lookPointers.size > 0;
   }
 
   isDown(action: InputAction): boolean {
@@ -155,6 +165,16 @@ export class InputManager {
     return out;
   }
 
+  /**
+   * Consome o impulso de zoom acumulado (roda do mouse e pinça de dois dedos).
+   * Positivo = aproximar, negativo = afastar. Zera após a leitura.
+   */
+  consumeZoom(): number {
+    const impulse = Math.min(Math.max(this.zoomImpulse, -MAX_ZOOM_IMPULSE), MAX_ZOOM_IMPULSE);
+    this.zoomImpulse = 0;
+    return impulse;
+  }
+
   dispose(): void {
     this.keyboardTarget.removeEventListener('keydown', this.onKeyDown);
     this.keyboardTarget.removeEventListener('keyup', this.onKeyUp);
@@ -166,6 +186,7 @@ export class InputManager {
     surface?.removeEventListener('pointerup', this.onPointerUp);
     surface?.removeEventListener('pointercancel', this.onPointerUp);
     surface?.removeEventListener('lostpointercapture', this.onPointerUp);
+    surface?.removeEventListener('wheel', this.onWheel);
 
     for (const off of this.unsubscribers.splice(0)) off();
     this.releaseLook();
@@ -220,42 +241,76 @@ export class InputManager {
 
   private readonly onPointerDown = (event: PointerEvent): void => {
     const surface = this.lookSurface;
-    if (!this.enabled || !surface || this.lookPointerId !== null) return;
+    if (!this.enabled || !surface) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (this.lookPointers.has(event.pointerId)) return;
 
-    this.lookPointerId = event.pointerId;
-    this.lookPointerX = event.clientX;
-    this.lookPointerY = event.clientY;
+    this.lookPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     surface.setPointerCapture(event.pointerId);
+
+    // Dois dedos = pinça (zoom); a órbita fica pausada enquanto durar.
+    if (this.lookPointers.size === 2) this.pinchDistance = this.currentPinchDistance();
+
     event.preventDefault();
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
-    if (event.pointerId !== this.lookPointerId) return;
+    const previous = this.lookPointers.get(event.pointerId);
+    if (!previous) return;
 
-    const dx = event.clientX - this.lookPointerX;
-    const dy = event.clientY - this.lookPointerY;
-    this.lookPointerX = event.clientX;
-    this.lookPointerY = event.clientY;
+    const dx = event.clientX - previous.x;
+    const dy = event.clientY - previous.y;
+    this.lookPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
-    // Arrastar para a direita gira o olhar para a direita; arrastar para cima sobe a câmera.
+    if (this.lookPointers.size >= 2) {
+      // Pinça: abrir os dedos aproxima a câmera, fechar afasta.
+      const distance = this.currentPinchDistance();
+      if (this.pinchDistance > 0 && distance > 0) {
+        this.zoomImpulse += (distance - this.pinchDistance) / PINCH_PIXELS_PER_STEP;
+      }
+      this.pinchDistance = distance;
+      return;
+    }
+
+    // Um dedo/mouse: arrastar para a direita gira o olhar para a direita;
+    // arrastar para cima sobe a câmera.
     this.lookDelta.yaw -= dx * this.lookSensitivity;
     this.lookDelta.pitch -= dy * this.lookSensitivity;
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
-    if (event.pointerId !== this.lookPointerId) return;
-    this.lookPointerId = null;
+    if (!this.lookPointers.delete(event.pointerId)) return;
     const surface = this.lookSurface;
     if (surface?.hasPointerCapture(event.pointerId)) surface.releasePointerCapture(event.pointerId);
+
+    // Volta de pinça para um dedo: reinicia a órbita sem "salto" (a posição já é a atual).
+    this.pinchDistance = this.lookPointers.size >= 2 ? this.currentPinchDistance() : 0;
   };
 
+  private readonly onWheel = (event: WheelEvent): void => {
+    if (!this.enabled) return;
+    event.preventDefault();
+    // Roda para cima (deltaY negativo) aproxima.
+    const steps = -event.deltaY / (event.deltaMode === 1 ? 3 : WHEEL_DELTA);
+    this.zoomImpulse += Math.min(Math.max(steps, -3), 3);
+  };
+
+  /** Abertura entre os dois primeiros dedos na superfície (px); 0 se não houver par. */
+  private currentPinchDistance(): number {
+    const positions = [...this.lookPointers.values()];
+    const first = positions[0];
+    const second = positions[1];
+    if (!first || !second) return 0;
+    return Math.hypot(first.x - second.x, first.y - second.y);
+  }
+
   private releaseLook(): void {
-    const id = this.lookPointerId;
-    this.lookPointerId = null;
-    if (id === null) return;
     const surface = this.lookSurface;
-    if (surface?.hasPointerCapture(id)) surface.releasePointerCapture(id);
+    for (const pointerId of this.lookPointers.keys()) {
+      if (surface?.hasPointerCapture(pointerId)) surface.releasePointerCapture(pointerId);
+    }
+    this.lookPointers.clear();
+    this.pinchDistance = 0;
   }
 
   /* -------------------------------- reset -------------------------------- */
@@ -266,6 +321,8 @@ export class InputManager {
     this.virtualAxis = { x: 0, y: 0 };
     this.lookDelta.yaw = 0;
     this.lookDelta.pitch = 0;
+    this.zoomImpulse = 0;
+    this.pinchDistance = 0;
     this.releaseLook();
   };
 }

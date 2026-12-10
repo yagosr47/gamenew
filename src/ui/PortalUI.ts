@@ -194,7 +194,7 @@ export class PortalUI {
     const hud = el('div', { class: 'hud', 'data-screen': 'playing', 'aria-hidden': 'true' }, [
       el('div', { class: 'hud-chip' }, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), ' mover']),
       el('div', { class: 'hud-chip' }, [kbd('Espaço'), ' pular']),
-      el('div', { class: 'hud-chip' }, ['arraste para girar a câmera']),
+      el('div', { class: 'hud-chip' }, ['arraste para girar · roda para zoom']),
       el('div', { class: 'hud-chip' }, [kbd('ESC'), ' pausar']),
     ]);
     const pauseButton = this.button('Pausar', 'hud-pause', () => this.request('pause'), ICON.pause);
@@ -241,7 +241,7 @@ function controlsLegend(): HTMLElement {
   return el('ul', { class: 'legend', 'aria-label': 'Controles' }, [
     el('li', {}, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), el('span', {}, [' ou setas — mover'])]),
     el('li', {}, [kbd('Espaço'), el('span', {}, [' pular'])]),
-    el('li', {}, [el('span', {}, ['arraste com o mouse — girar a câmera'])]),
+    el('li', {}, [el('span', {}, ['arraste — girar a câmera · roda — zoom'])]),
     el('li', {}, [kbd('ESC'), el('span', {}, [' pausar'])]),
   ]);
 }
