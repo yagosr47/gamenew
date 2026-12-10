@@ -27,6 +27,25 @@ export type GameState = 'menu' | 'playing' | 'paused';
 export type UiAction = 'play' | 'pause' | 'resume' | 'menu';
 
 /**
+ * Eixo de entrada virtual normalizado pela magnitude (toque/joystick).
+ * `x`: +direita, `y`: +frente — mesma convenção de `InputManager.getMoveAxis()`.
+ */
+export interface InputAxis {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Gatilho de volume cruzado pelo corpo (a caixa em si vive no `CollisionWorld`). */
+export interface TriggerCrossed {
+  readonly id: string;
+}
+
+/** Distância câmera ↔ foco observado (m). Nunca negativa; vem do `OrbitCamera` já grampeada. */
+export interface CameraDistance {
+  readonly distance: number;
+}
+
+/**
  * MAPA DE EVENTOS — o contrato entre `core`, `graphics` e `ui`.
  * Payload `undefined` = evento sem dados (`bus.emit('input:jump')`).
  *
@@ -45,6 +64,47 @@ export interface GameEvents {
   // Entrada
   'input:jump': undefined;
   'input:pause-toggle': undefined;
+  /**
+   * Eixo virtual vindo da UI de toque (joystick). O `InputManager` é o único dono da
+   * leitura de entrada: este evento apenas substitui o "estado das teclas" do celular.
+   * Faixa -1..1 em cada eixo; magnitude ≤ 1 (analógica).
+   */
+  'input:move': InputAxis;
+  /** A UI de toque pede um pulo. O `InputManager` valida e então emite `input:jump`. */
+  'input:jump-request': undefined;
+
+  // Mundo
+  /**
+   * O corpo **entrou** numa caixa de gatilho (volume sem colisão, ver `CollisionWorld`).
+   * Só o jogador é testado na Fase 0. Emitido uma vez por entrada — quem precisa do
+   * significado (chegada, checkpoint, perigo) mapeia o `id`.
+   */
+  'trigger:entered': TriggerCrossed;
+  /** O corpo **saiu** da caixa de gatilho. Pareado com `trigger:entered`. */
+  'trigger:exited': TriggerCrossed;
+
+  /**
+   * Distância efetiva entre a câmera e o ponto que ela observa (m), já descontado o
+   * encurtamento por sólidos. Emitido em jogo quando ela varia mais de `0,10 m`, não a cada
+   * quadro. O graphics usa isso para desvanecer o avatar quando a câmera cola nele
+   * (sugestão: opaco acima de `1,8 m`, transparente abaixo de `0,9 m`).
+   */
+  'camera:distance': CameraDistance;
+
+  /**
+   * A cena do core está montada. Emitido **uma vez**, em `WorldSandbox.init()` e
+   * **antes** de `entity:spawned`, para o graphics montar cenário/céu/props.
+   * O `scene` pertence ao core: graphics só adiciona filhos (ver ARCHITECTURE.md §5.1).
+   */
+  'world:ready': {
+    /** Raiz da cena (o graphics adiciona arte como filha; não remove nem move nós do core). */
+    scene: Object3D;
+    /**
+     * Meia-largura da área jogável (m), centrada na origem. Props/estruturas não devem
+     * invadir esse quadrado: é onde o jogador anda e onde a câmera circula.
+     */
+    playHalfExtent: number;
+  };
 
   // Entidades
   'entity:spawned': {
@@ -60,6 +120,8 @@ export interface GameEvents {
   'entity:state': { id: string; state: LocomotionState; previous: LocomotionState };
   'entity:jumped': { id: string };
   'entity:landed': { id: string; impactSpeed: number };
+  /** O corpo caiu fora do mundo e voltou ao ponto inicial (`EntityManager.respawn`). */
+  'entity:respawned': { id: string };
 
   // Aparência (escolhida na UI, aplicada pelo graphics; pode chegar antes do spawn)
   'avatar:changed': { id: string; variant: AvatarVariant };

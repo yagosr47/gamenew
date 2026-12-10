@@ -1,4 +1,5 @@
 import type { AvatarVariant, EventBus, GameState, UiAction } from '../core/EventBus';
+import { TouchControls } from './TouchControls';
 
 declare const __APP_VERSION__: string;
 
@@ -29,6 +30,8 @@ export class PortalUI {
   private readonly fullscreenButtons: HTMLButtonElement[] = [];
   private readonly avatarButtons = new Map<AvatarVariant, HTMLButtonElement>();
   private avatar: AvatarVariant = PortalUI.loadAvatar();
+  /** Joystick + pulo em telas de toque (`null` em desktop). Visível só em `playing`. */
+  readonly touchControls: TouchControls | null;
 
   constructor(
     container: HTMLElement,
@@ -37,6 +40,7 @@ export class PortalUI {
   ) {
     this.root = this.build();
     container.replaceChildren(this.root);
+    this.touchControls = TouchControls.isSupported() ? new TouchControls(this.root, bus) : null;
 
     bus.on('game:state', ({ state }) => this.render(state));
     document.addEventListener('fullscreenchange', this.syncFullscreenLabels);
@@ -48,6 +52,20 @@ export class PortalUI {
   /** Avatar escolhido (persistido no navegador). */
   get avatarVariant(): AvatarVariant {
     return this.avatar;
+  }
+
+  /**
+   * Aviso passageiro no topo da tela (chegada do percurso, respawn). Some sozinho: a
+   * remoção vem do `animationend` do CSS, sem `setTimeout` (regra do §7).
+   */
+  notify(message: string): void {
+    const toast = el('div', { class: 'toast', role: 'status' }, [message]);
+    toast.addEventListener('animationend', () => toast.remove());
+    this.root.append(toast);
+
+    // No máximo 3 na tela; os antigos saem para não empilhar.
+    const toasts = [...this.root.querySelectorAll('.toast')];
+    for (const old of toasts.slice(0, Math.max(toasts.length - 3, 0))) old.remove();
   }
 
   /** Anuncia a escolha atual — chame antes do spawn do jogador para evitar trocar o modelo duas vezes. */
@@ -190,6 +208,7 @@ export class PortalUI {
     const hud = el('div', { class: 'hud', 'data-screen': 'playing', 'aria-hidden': 'true' }, [
       el('div', { class: 'hud-chip' }, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), ' mover']),
       el('div', { class: 'hud-chip' }, [kbd('Espaço'), ' pular']),
+      el('div', { class: 'hud-chip' }, ['arraste para girar · roda para zoom']),
       el('div', { class: 'hud-chip' }, [kbd('ESC'), ' pausar']),
     ]);
     const pauseButton = this.button('Pausar', 'hud-pause', () => this.request('pause'), ICON.pause);
@@ -236,6 +255,7 @@ function controlsLegend(): HTMLElement {
   return el('ul', { class: 'legend', 'aria-label': 'Controles' }, [
     el('li', {}, [kbd('W'), kbd('A'), kbd('S'), kbd('D'), el('span', {}, [' ou setas — mover'])]),
     el('li', {}, [kbd('Espaço'), el('span', {}, [' pular'])]),
+    el('li', {}, [el('span', {}, ['arraste — girar a câmera · roda — zoom'])]),
     el('li', {}, [kbd('ESC'), el('span', {}, [' pausar'])]),
   ]);
 }

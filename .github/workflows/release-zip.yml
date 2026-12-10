@@ -57,9 +57,14 @@ jobs:
           2. Abra o arquivo index.html no Chrome, Edge ou Firefox.
 
           CONTROLES
-            WASD / Setas  mover
-            Espaço        pular
-            ESC           pausar
+            WASD / Setas   mover
+            Espaço         pular
+            arrastar       girar a câmera (mouse ou dedo)
+            roda / pinça   zoom
+            ESC            pausar
+
+          NO CELULAR
+            joystick à esquerda · botão Pular à direita · arraste na tela gira a câmera
 
           SE ALGUM MODELO 3D NÃO APARECER
           Alguns navegadores bloqueiam o carregamento de arquivos .glb via file://.
