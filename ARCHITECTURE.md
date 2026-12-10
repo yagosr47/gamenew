@@ -43,8 +43,12 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 │   │   ├── EventBus.ts     #   Pub/Sub tipado + MAPA DE EVENTOS (o contrato)
 │   │   ├── GameLoop.ts     #   requestAnimationFrame + deltaTime limitado
 │   │   ├── InputManager.ts #   WASD/Setas, Espaço, ESC, eixo virtual de toque, arraste de câmera
-│   │   ├── OrbitCamera.ts  #   câmera de 3ª pessoa (órbita, menu automático, movimento relativo)
-│   │   └── WorldSandbox.ts #   cena de testes, física simples, luzes, jogador placeholder
+│   │   ├── OrbitCamera.ts  #   câmera de 3ª pessoa (órbita, zoom, movimento relativo)
+│   │   ├── KinematicBody.ts #   velocidade, gravidade, chão plano e limites (física da Fase 0)
+│   │   ├── Entity.ts       #   entidade: root + placeholder + corpo + giro para o movimento
+│   │   ├── EntityManager.ts #   registro de entidades + ÚNICO emissor de `entity:*`
+│   │   ├── PlayerController.ts # entrada → corpo do jogador; tuning do pulo (coyote/buffer)
+│   │   └── WorldSandbox.ts #   cenário provisório, luzes, câmera e composição das entidades
 │   └── graphics/           # [GFX]
 │       ├── AssetLoader.ts  #   GLTF/GLB com cache, somente caminhos ./models/
 │       └── VisualRegistry.ts # manifesto visual + troca de placeholders + animações
@@ -127,6 +131,11 @@ Ao emitir `entity:spawned`, o core entrega:
 
 Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_MANIFEST`, nunca no core.
 
+**Ciclo de vida (core):** `Entity` é o dado (root, placeholder, `KinematicBody`, estado); `EntityManager`
+é o **único** que emite `entity:*` (`add`→`spawned`, `remove`→`despawned`, `setState`, `notifyMoved/Jumped/Landed`);
+`PlayerController` traduz entrada em movimento. Novos tipos de entidade reutilizam `Entity` + `KinematicBody`
+e um controlador próprio — sem tocar no graphics, desde que o `kind` já exista em `EntityKind`.
+
 ### 5.1 Contrato de cena (`world:ready`)
 
 `WorldSandbox.init()` emite **`world:ready`** uma única vez, **antes** de `entity:spawned`,
@@ -188,6 +197,8 @@ iluminação de arte) **adicionando filhos** à cena.
 - "Game feel" do pulo em `PLAYER_TUNING`: `coyoteTime` (perdão após sair do chão) e `jumpBuffer`
   (toque guardado até poder pular). Ambos são contadores em segundos, decrementados com `dt`
 - Sistemas novos implementam `Updatable` e são registrados em `main.ts` via `loop.addSystem(...)`.
+- Controladores de entidade (ex.: `PlayerController`) também são `Updatable`, mas **não** entram no loop:
+  o `WorldSandbox` os chama na ordem certa (entidades → câmera) dentro do seu próprio `update`.
 
 ---
 
