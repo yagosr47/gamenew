@@ -129,10 +129,25 @@ Ajustes finos (escala/offset/rotação) ficam em `VisualDefinition` no `VISUAL_M
    `AssetLoader.resolveModelPath` **rejeita** `/abs`, `http(s)://` e `..`. Isso mantém Pages (subpasta `/<repo>/`) e o .zip offline funcionando.
 3. Nomes de arquivo: `kebab-case` minúsculo, sem espaços/acentos (`player.glb`, `props/crate-wood.glb`).
 4. Orçamento por personagem: ≤ **3 MB** e ≤ **20 mil triângulos**; texturas ≤ **2048²** (preferir 1024²). Props: ≤ 500 KB.
-5. Nomes de clipes de animação do jogador: **`Idle`, `Walk`, `Jump`, `Fall`** (mapeados em `VisualDefinition.animations`).
-   Clipes faltantes caem no fallback definido em `STATE_FALLBACKS`.
+5. Nomes de clipes do avatar padrão: **`Idle`, `Walk`, `Run`, `Jump`, `Fall`** (mapeados em `VisualDefinition.animations`;
+   hoje o estado `walk` do core usa o clipe `Run`). Clipes faltantes caem no fallback definido em `STATE_FALLBACKS`.
 6. Todo asset novo deve ser registrado no `VISUAL_MANIFEST` (em `VisualRegistry.ts`) — não carregue modelos "soltos" pelo código.
 7. Licença/autoria do asset anotada em `public/models/CREDITS.md` quando não for de autoria própria.
+
+### 6.1 Pipeline Blender → jogo
+
+| Item | Regra |
+|---|---|
+| Fonte | `.blend` em `art/` (ex.: `art/avatar_base.blend`). Nunca em `public/`. |
+| Saída | `.glb` em `public/models/` (ex.: `public/models/avatar.glb`). |
+| Escala | 1 unidade = 1 m; transformações aplicadas (`Ctrl+A → All Transforms`). |
+| Orientação | Personagem olha para **−Y** no Blender, em pé em +Z. O exportador converte para +Y up / frente +Z. |
+| Origem | Nos pés, centralizada (ponto mais baixo em Z = 0). |
+| Materiais | Só *Principled BSDF* (cor, rugosidade, metálico, emissão). Texturas embutidas no .glb. |
+| Esqueleto padrão | `root` → `hips` → `spine` → `head`; `upper_arm.L/R` → `forearm.L/R`; `thigh.L/R` → `shin.L/R`. **Todos os personagens humanoides da plataforma usam estes nomes**, para reaproveitar as animações. |
+| Animações | Uma *Action* por clipe, cada uma numa trilha NLA com o mesmo nome do clipe. Loops com 1º e último quadro iguais. 30 fps. |
+| Exportação | glTF Binary · *Selected Objects* · *Active Scene* · *+Y Up* · *Apply Modifiers* · Animation mode **NLA Tracks** · sem câmeras/luzes. |
+| Orçamento | Avatar ≤ 15 mil triângulos (o atual tem ~6,7 mil), ≤ 5 materiais, ≤ 400 KB. |
 
 ---
 

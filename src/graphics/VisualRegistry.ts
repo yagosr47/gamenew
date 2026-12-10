@@ -24,19 +24,27 @@ export interface VisualDefinition {
   animations?: Partial<Record<LocomotionState, string>>;
   /** Duração do crossfade entre clipes (s). Padrão: 0.2. */
   crossFade?: number;
+  /**
+   * Velocidade horizontal (m/s) em que o clipe de `walk` toca na velocidade normal.
+   * Se definido, o clipe acelera/desacelera conforme a velocidade real (pés não "patinam").
+   */
+  walkReferenceSpeed?: number;
 }
 
 /**
  * MANIFESTO VISUAL — ponto único para plugar modelos.
  * Enquanto uma entrada estiver ausente, o placeholder do core continua visível.
- *
- * Exemplo (próxima etapa):
- *   player: {
- *     model: 'player.glb',
- *     animations: { idle: 'Idle', walk: 'Walk', jump: 'Jump', fall: 'Fall' },
- *   },
+ * Fontes .blend em `art/`; exportados .glb em `public/models/` (ver ARCHITECTURE.md §6).
  */
-export const VISUAL_MANIFEST: Partial<Record<EntityKind, VisualDefinition>> = {};
+export const VISUAL_MANIFEST: Partial<Record<EntityKind, VisualDefinition>> = {
+  player: {
+    model: 'avatar.glb',
+    // O estado "walk" do core anda a ~6 m/s: visualmente é uma corrida.
+    animations: { idle: 'Idle', walk: 'Run', jump: 'Jump', fall: 'Fall' },
+    crossFade: 0.15,
+    walkReferenceSpeed: 6,
+  },
+};
 
 /** Se o clipe do estado não existir, tenta estes na ordem. */
 const STATE_FALLBACKS: Record<LocomotionState, readonly LocomotionState[]> = {
@@ -53,6 +61,7 @@ interface VisualEntity {
   readonly root: Object3D;
   readonly placeholder: Object3D;
   readonly crossFade: number;
+  readonly walkReferenceSpeed: number | null;
   readonly actions: Map<LocomotionState, AnimationAction>;
   model: Object3D | null;
   mixer: AnimationMixer | null;
@@ -85,6 +94,7 @@ export class VisualRegistry {
       bus.on('entity:spawned', (event) => void this.onSpawned(event)),
       bus.on('entity:state', (event) => this.onState(event)),
       bus.on('entity:despawned', (event) => this.onDespawned(event)),
+      bus.on('entity:moved', (event) => this.onMoved(event)),
       bus.on('loop:tick', ({ dt }) => this.tick(dt)),
     );
   }
@@ -106,6 +116,7 @@ export class VisualRegistry {
       root: event.root,
       placeholder: event.placeholder,
       crossFade: definition?.crossFade ?? 0.2,
+      walkReferenceSpeed: definition?.walkReferenceSpeed ?? null,
       actions: new Map(),
       model: null,
       mixer: null,
@@ -165,6 +176,14 @@ export class VisualRegistry {
     if (!entity) return;
     entity.state = event.state;
     this.play(entity, event.state);
+  }
+
+  private onMoved({ id, velocity }: GameEvents['entity:moved']): void {
+    const entity = this.entities.get(id);
+    const walk = entity?.actions.get('walk');
+    if (!entity?.walkReferenceSpeed || !walk) return;
+    const speed = Math.hypot(velocity.x, velocity.z);
+    walk.timeScale = Math.min(Math.max(speed / entity.walkReferenceSpeed, 0.6), 1.4);
   }
 
   private onDespawned({ id }: GameEvents['entity:despawned']): void {
