@@ -701,6 +701,73 @@ body.no-webgl .screen--menu .tagline::after {
   display: none;
 }
 
+.catalog-wrap {
+  display: grid;
+  gap: 0.6rem;
+  width: min(760px, 92vw);
+}
+
+.catalog-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.catalog-head__title {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.catalog-head__count {
+  font-size: 0.7rem;
+  color: var(--ink-dim);
+}
+
+.catalog {
+  display: grid;
+  gap: 0.65rem;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.game-card {
+  position: relative;
+  grid-template-rows: auto auto 1fr auto auto;
+}
+
+.game-card__art {
+  position: relative;
+  height: 62px;
+  border-radius: 10px;
+  overflow: hidden;
+  background:
+    radial-gradient(120% 140% at 20% 0%, rgb(255 181 71 / 0.5), transparent 60%),
+    linear-gradient(135deg, #16233a, #0b1220 70%);
+  border: 1px solid var(--glass-border);
+}
+
+.game-card[data-status='soon'] .game-card__art {
+  filter: saturate(0.25) brightness(0.7);
+}
+
+.game-card__art-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  letter-spacing: 0.12em;
+  color: rgb(255 255 255 / 0.22);
+}
+
+.game-card[data-status='ready'] .game-card__art-mark {
+  color: rgb(255 181 71 / 0.55);
+}
+
 /* ------------------------------------------------------------------ */
 /*  Menu do jogo (BRIGA)                                               */
 /* ------------------------------------------------------------------ */
@@ -712,6 +779,39 @@ body.no-webgl .screen--menu .tagline::after {
   gap: 1rem;
   padding: 1.5rem;
   background: radial-gradient(120% 90% at 50% 0%, rgb(7 9 15 / 0.55), rgb(7 9 15 / 0.92));
+}
+
+.game-panel {
+  display: grid;
+  gap: 0.9rem;
+  justify-items: center;
+  width: min(760px, 94vw);
+}
+
+.mode-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: center;
+}
+
+.mode-chip {
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--glass-border);
+  color: var(--ink-dim);
+}
+
+.game-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--ink-dim);
+  text-align: center;
+  max-width: 46ch;
 }
 
 .game-head {
@@ -754,6 +854,53 @@ body.no-webgl .screen--menu .tagline::after {
 .brawler-card[aria-checked='true'] {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent), 0 14px 30px rgb(0 0 0 / 0.4);
+}
+
+.brawler-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.brawler-card__pick {
+  margin-left: auto;
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  opacity: 0;
+}
+
+.brawler-card[aria-checked='true'] .brawler-card__pick {
+  opacity: 1;
+}
+
+.brawler-card__stat {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.brawler-card__stat-label {
+  font-size: 0.58rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.brawler-card__bar {
+  display: block;
+  height: 0.28rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.1);
+  overflow: hidden;
+}
+
+.brawler-card__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brawler, var(--accent));
+  opacity: 0.85;
 }
 
 .brawler-card__dot {
@@ -1007,4 +1154,130 @@ body.no-webgl .screen--menu .tagline::after {
 
 .result-row span:nth-child(n + 3) {
   text-align: right;
+}
+
+/* ------------------------------------------------------------------ */
+/*  HUD: feed de abates, dano e relógio urgente                        */
+/* ------------------------------------------------------------------ */
+
+.hud-feed {
+  position: absolute;
+  top: 3.6rem;
+  right: 1rem;
+  display: grid;
+  gap: 0.25rem;
+  justify-items: end;
+}
+
+.hud-feed__line {
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgb(7 9 15 / 0.72);
+  border: 1px solid var(--glass-border);
+  animation: feed-life 3.2s var(--ease) forwards;
+}
+
+.hud-feed__line[data-team='blue'] {
+  border-color: rgb(79 140 255 / 0.7);
+}
+
+.hud-feed__line[data-team='red'] {
+  border-color: rgb(255 90 77 / 0.7);
+}
+
+@keyframes feed-life {
+  0% {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  10%,
+  80% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+.hud-hit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 90px 22px rgb(255 60 40 / 0.55);
+}
+
+.hud-hit.is-on {
+  animation: hit-flash 0.26s ease-out;
+}
+
+@keyframes hit-flash {
+  0% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+.hud-clock[data-urgent='true'] {
+  color: var(--accent);
+  border-color: rgb(255 181 71 / 0.6);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Resultados: por time, MVP e A/M                                    */
+/* ------------------------------------------------------------------ */
+
+.result-team {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.3rem 0.5rem 0.15rem;
+  font-size: 0.64rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
+}
+
+.result-team[data-team='blue'] .result-team__score {
+  color: #6fb2ff;
+}
+
+.result-team[data-team='red'] .result-team__score {
+  color: #ff7b6b;
+}
+
+.result-team__score {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+}
+
+.result-row {
+  grid-template-columns: 1fr 4.4rem 4.4rem 3rem;
+}
+
+.result-me {
+  color: var(--accent);
+  font-size: 0.72rem;
+}
+
+.result-mvp {
+  margin-left: 0.3rem;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 999px;
+  background: rgb(255 181 71 / 0.2);
+  border: 1px solid rgb(255 181 71 / 0.6);
+  color: var(--accent);
+}
+
+.result-kd {
+  text-align: right;
+  color: var(--ink-dim);
 }

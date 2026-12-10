@@ -119,8 +119,15 @@ export interface GameEvents {
   };
   /** Um projétil acertou um lutador. */
   'combat:hit': { target: string; by: string; damage: number; hp: number; maxHp: number };
-  /** Um lutador morreu (o placar já vem atualizado). */
-  'combat:kill': { victim: string; killer: string; blue: number; red: number };
+  /** Um lutador morreu (o placar já vem atualizado; nomes prontos para a UI). */
+  'combat:kill': {
+    victim: string;
+    victimName: string;
+    killer: string;
+    killerName: string;
+    blue: number;
+    red: number;
+  };
   /** Vida/munição/respawn do jogador — só quando muda. */
   'player:vitals': {
     hp: number;

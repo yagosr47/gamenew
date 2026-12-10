@@ -9,6 +9,7 @@ import {
   PlaneGeometry,
   RingGeometry,
   Scene,
+  TorusGeometry,
   Vector3,
 } from 'three';
 import { CollisionWorld } from '../CollisionWorld';
@@ -110,6 +111,27 @@ export class ArenaScene {
     ring.name = `arena:ring-${team}`;
     this.disposables.push(geometry, material);
     return ring;
+  }
+
+  /**
+   * Faixa no peito com a cor do time. Serve para ler o time **mesmo com o modelo de
+   * personagem carregado** (o modelo é do graphics; o core só acrescenta esta peça).
+   */
+  createTeamMarker(team: Team): Mesh {
+    const geometry = new TorusGeometry(0.34, 0.055, 8, 20);
+    const material = new MeshStandardMaterial({
+      color: TEAM_COLORS[team],
+      emissive: new Color(TEAM_COLORS[team]),
+      emissiveIntensity: 0.6,
+      roughness: 0.5,
+      metalness: 0.1,
+    });
+    const marker = new Mesh(geometry, material);
+    marker.rotation.x = Math.PI / 2;
+    marker.position.y = 1.05;
+    marker.name = `arena:marker-${team}`;
+    this.disposables.push(geometry, material);
+    return marker;
   }
 
   /** Pinta o placeholder do lutador com a cor do time (sem tocar no que o GFX controla). */

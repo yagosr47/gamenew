@@ -1,5 +1,3 @@
-import type { EventBus } from '../core/EventBus';
-
 /** Cartão do catálogo da plataforma. */
 export interface CatalogEntry {
   readonly id: string;
@@ -17,11 +15,18 @@ export interface CatalogEntry {
  * conhece regra de jogo nem estado da partida (isso é `main.ts` + core).
  */
 export function buildCatalog(entries: readonly CatalogEntry[], onSelect: (id: string) => void): HTMLElement {
+  const ready = entries.filter((entry) => entry.status === 'ready').length;
+  const header = el('div', { class: 'catalog-head' }, [
+    el('h2', { class: 'catalog-head__title' }, ['Catálogo']),
+    el('span', { class: 'catalog-head__count' }, [`${ready} de ${entries.length} jogos disponíveis`]),
+  ]);
   const grid = el('div', { class: 'catalog', role: 'list', 'aria-label': 'Catálogo de jogos' });
 
   for (const entry of entries) {
     const card = el('article', { class: 'game-card', role: 'listitem', 'data-status': entry.status });
+    card.dataset.game = entry.id;
     card.append(
+      el('div', { class: 'game-card__art', 'aria-hidden': 'true' }, [el('span', { class: 'game-card__art-mark' }, [entry.title.slice(0, 2)])]),
       el('div', { class: 'game-card__head' }, [
         el('h3', { class: 'game-card__title' }, [entry.title]),
         el('span', { class: 'game-card__status' }, [entry.status === 'ready' ? 'disponível' : 'em breve']),
@@ -43,14 +48,9 @@ export function buildCatalog(entries: readonly CatalogEntry[], onSelect: (id: st
     grid.append(card);
   }
 
-  return grid;
-}
-
-/** Aviso curto usado no canto do catálogo (versão, dicas). */
-export function buildCatalogNote(bus: EventBus): HTMLElement {
-  const note = el('p', { class: 'catalog-note' }, ['Um jogo na plataforma por enquanto — BRIGA 3v3.']);
-  bus.on('game:state', () => note.classList.remove('is-hidden'));
-  return note;
+  const wrapper = el('section', { class: 'catalog-wrap' });
+  wrapper.append(header, grid);
+  return wrapper;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(

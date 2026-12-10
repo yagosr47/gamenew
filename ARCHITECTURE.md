@@ -116,7 +116,7 @@ Arquivos de **zona compartilhada** só mudam com justificativa explícita no com
 | `match:clock` | `{ secondsLeft, duration }` — só quando o segundo muda | core (`Match`) | ui (HUD) |
 | `match:ended` | `{ winner, blue, red, seconds, scoreboard[] }` | core (`Match`) | main (→ `results`), ui (tabela) |
 | `combat:hit` | `{ target, by, damage, hp, maxHp }` | core (`Match`) | graphics (VFX), ui (feedback de dano) |
-| `combat:kill` | `{ victim, killer, blue, red }` | core (`Match`) | ui (kill feed), graphics |
+| `combat:kill` | `{ victim, victimName, killer, killerName, blue, red }` | core (`Match`) | ui (kill feed), graphics |
 | `player:vitals` | `{ hp, maxHp, ammo, maxAmmo, respawnIn, kills, deaths }` | core (`Match`, só quando muda) | ui (barra de vida, munição) |
 | `trigger:entered` | `{ id }` — o jogador **entrou** numa caixa de gatilho (volume sem colisão) | core (`WorldSandbox`, 1× por entrada) | jogo/UI (mapeia o `id`: chegada, checkpoint, perigo) |
 | `trigger:exited` | `{ id }` — saiu da caixa (pareado com `trigger:entered`) | core (`WorldSandbox`) | jogo/UI |
@@ -254,6 +254,9 @@ penetração de corpo/câmera, queda no poço → respawn no quadro 28.
 - **Colisão (Fase 0)**: piso infinito + blocos AABB de `CollisionWorld`. O corpo é um prisma
   (raio em X/Z, altura em Y); o movimento horizontal vai em sub-passos de ≤ meio raio (nada de
   atravessar parede com `dt` alto), desliza nas faces e resolve teto. Sem colisão entre corpos.
+- **Modo plano (jogos sem plataforma)**: `KinematicBody.slideOnPlane(dt, collision)` move só no XZ, zera a
+  velocidade vertical e deixa o corpo sempre apoiado — é o movimento do BRIGA (§12.3). Quem tem pulo usa
+  `step(dt, gravity, collision)`.
 - **Ponto de troca do Rapier**: apenas `KinematicBody.step`/`moveHorizontal` — inclusive a carona em
   sólido móvel, que vira velocidade de plataforma (`KinematicCharacterController`) em vez de delta
   somado à mão. `PlayerController`, `Entity`, `EntityManager`, `WorldSandbox` e o graphics não mudam.
@@ -383,6 +386,8 @@ Trocar de sessão **não** recria o `EventBus`, o `InputManager` nem o `GameLoop
 | Mira do jogador | automática no inimigo vivo mais próximo dentro do alcance |
 | Tiro | clique/toque curto, tecla **F**/Enter ou o botão **Atirar** da HUD |
 | Câmera | fixa atrás do azul, seguindo o jogador (sem órbita no modo partida) |
+| **Física** | **plana**: sem pulo, sem gravidade, sem queda (`KinematicBody.slideOnPlane`). O corpo desliza no XZ, mantém os pés no chão e só emite `idle`/`walk` |
+| Time visível | anel no chão + faixa no peito com a cor do time (o modelo do avatar é do graphics; o core só acrescenta essas duas peças) |
 | Bots | IA em `Bots.ts`: aproximam, mantêm ~60% do alcance, fazem strafe e só atiram com linha de tiro livre (**determinística**, semente própria) |
 
 ### 12.4 Regras de camada (não negociáveis)
@@ -397,5 +402,7 @@ Trocar de sessão **não** recria o `EventBus`, o `InputManager` nem o `GameLoop
 4. O jogador da partida usa id próprio (`briga:player`, constante `MATCH_PLAYER_ID`) para não
    colidir com o `player` do hub no `VisualRegistry`; o `main.ts` emite `avatar:changed` para
    esse id **antes** de construir a partida.
-5. Bots são `EntityKind = 'fighter'`, que **não** tem entrada no `VISUAL_MANIFEST`: o
-   placeholder do core continua visível e é pintado com a cor do time (§6, item 6).
+5. **Todos** os lutadores usam `EntityKind = 'player'`, ou seja, os **modelos de personagem da
+   plataforma**. O `Match` emite `avatar:changed` para cada bot antes do spawn (variantes
+   alternadas) e o `main.ts` faz o mesmo para `briga:player` com a escolha do jogador. O
+   placeholder do core continua sendo o fallback se o `.glb` falhar (pintado com a cor do time).

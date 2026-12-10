@@ -27,6 +27,10 @@ A plataforma abre no **catálogo**. Hoje há um jogo disponível:
 **BRIGA** — você + 2 bots contra 3 bots. Escolha entre quatro brigões (Estopim, Muralha,
 Ventania, Ferrugem), cada um com vida, velocidade, dano, cadência e munição próprios.
 
+A arena **não tem pulo nem gravidade**: o movimento é plano, no chão, como em jogo de arena.
+Todos os lutadores usam os **modelos de personagem da plataforma** (masculino/feminino), com
+anel no chão e faixa no peito na cor do time.
+
 Controles na partida: **WASD/Setas** mover · **clique curto** (ou **F**/Enter) atirar ·
 **ESC** pausar. A mira é automática no inimigo mais próximo dentro do alcance.
 No celular: **joystick** à esquerda, botão **Atirar** à direita.

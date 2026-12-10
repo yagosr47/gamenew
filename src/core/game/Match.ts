@@ -30,7 +30,6 @@ export interface MatchOptions {
 }
 
 const TEAM_SIZE = 3;
-const GRAVITY = 24;
 const TURN_SPEED = 16;
 /** Meia-largura usada como limite duro do corpo (as paredes ficam antes). */
 const BODY_BOUNDS = Math.max(ARENA_HALF_WIDTH, ARENA_HALF_DEPTH) + 2;
@@ -94,12 +93,15 @@ export class Match implements Updatable {
     });
 
     let botSeed = 7;
-    let brawlerIndex = 0;
+    let brawlerIndex = 1;
+    let botIndex = 0;
     for (const team of ['blue', 'red'] as const) {
       for (let slot = 0; slot < TEAM_SIZE; slot++) {
         if (team === 'blue' && slot === 0) continue; // slot 0 do azul é o jogador
         const brawler = BRAWLERS[brawlerIndex++ % BRAWLERS.length] ?? BRAWLERS[0];
         const id = `briga:${team}-${slot}`;
+        // Modelos da plataforma: metade dos bots usa a variante feminina (chega antes do spawn).
+        this.bus.emit('avatar:changed', { id, variant: botIndex++ % 2 === 0 ? 'female' : 'male' });
         const fighter = this.spawnFighter({ id, team, brawlerId: brawler?.id });
         this.bots.set(id, new BotBrain(fighter, botSeed++));
       }
@@ -206,7 +208,9 @@ export class Match implements Updatable {
     const brawler = resolveBrawler(options.brawlerId);
     const entity = new Entity({
       id: options.id,
-      kind: options.isPlayer ? 'player' : 'fighter',
+      // Todos usam os **avatares da plataforma**: o `VisualRegistry` carrega o modelo por
+      // `avatar:changed` (variante male/female); o placeholder do core é só fallback.
+      kind: 'player',
       dimensions: { radius: brawler.radius, height: brawler.height },
       bounds: BODY_BOUNDS,
       groundY: 0,
@@ -216,6 +220,7 @@ export class Match implements Updatable {
 
     const fighter = new Fighter({ entity, brawler, team: options.team, isPlayer: options.isPlayer });
     entity.root.add(this.arena.createTeamRing(options.team));
+    entity.root.add(this.arena.createTeamMarker(options.team));
     if (!options.isPlayer) this.arena.tintPlaceholder(fighter);
 
     this.fighters.push(fighter);
@@ -271,6 +276,10 @@ export class Match implements Updatable {
     intent.aim.copy(this.aimDirection);
   }
 
+  /**
+   * Arena é um plano: **não** há pulo, gravidade nem queda (ver ARCHITECTURE §12.3).
+   * O corpo só desliza no XZ e mantém os pés no chão.
+   */
   private driveBody(fighter: Fighter, intent: FighterIntent, dt: number): void {
     const speed = fighter.brawler.moveSpeed;
     const body = fighter.entity.body;
@@ -278,7 +287,7 @@ export class Match implements Updatable {
     if (this.moveDirection.lengthSq() > 1e-6) this.moveDirection.normalize();
     body.velocity.x = this.moveDirection.x * speed;
     body.velocity.z = this.moveDirection.z * speed;
-    body.step(dt, GRAVITY, this.arena.collision);
+    body.slideOnPlane(dt, this.arena.collision);
     fighter.entity.faceMovement(dt, TURN_SPEED);
   }
 
@@ -297,7 +306,14 @@ export class Match implements Updatable {
     owner.kills += 1;
     if (owner.team === 'blue') this.blueKills += 1;
     else this.redKills += 1;
-    this.bus.emit('combat:kill', { victim: target.id, killer: owner.id, blue: this.blueKills, red: this.redKills });
+    this.bus.emit('combat:kill', {
+      victim: target.id,
+      victimName: target.brawler.name,
+      killer: owner.id,
+      killerName: owner.brawler.name,
+      blue: this.blueKills,
+      red: this.redKills,
+    });
     this.bus.emit('match:score', { blue: this.blueKills, red: this.redKills });
     if ((owner.team === 'blue' ? this.blueKills : this.redKills) >= this.targetKills) this.finish(owner.team);
   }
@@ -332,7 +348,8 @@ export class Match implements Updatable {
   private publishState(fighter: Fighter): void {
     const body = fighter.entity.body;
     const speed = Math.hypot(body.velocity.x, body.velocity.z);
-    const next: LocomotionState = !body.grounded ? 'fall' : speed > 0.4 ? 'walk' : 'idle';
+    // Sem pulo/queda no modo arena: só idle e walk.
+    const next: LocomotionState = speed > 0.4 ? 'walk' : 'idle';
     if (this.lastState.get(fighter.id) === next) return;
     this.lastState.set(fighter.id, next);
     this.manager.setState(fighter.entity, next);
