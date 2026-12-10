@@ -33,6 +33,8 @@ export class Entity {
   readonly body: KinematicBody;
   /** Estado de locomoção atual (publicado via `entity:state` pelo manager). */
   state: LocomotionState = 'idle';
+  /** Opacidade atual do placeholder (1 = opaco). Evita reescrever material sem mudança. */
+  private placeholderOpacity = 1;
 
   constructor(options: EntityOptions) {
     this.id = options.id;
@@ -57,6 +59,28 @@ export class Entity {
   }
 
   /**
+   * Desvanece o **placeholder do core** (0 = invisível, 1 = opaco) sem tocar em `visible`:
+   * o graphics continua dono desse flag quando troca pelo modelo real. Usado quando a
+   * câmera cola no avatar (`camera:distance`) e o modelo encheria a tela.
+   */
+  setPlaceholderOpacity(alpha: number): void {
+    const value = Math.min(Math.max(alpha, 0), 1);
+    if (Math.abs(value - this.placeholderOpacity) < 0.01) return;
+    this.placeholderOpacity = value;
+
+    const transparent = value < 0.999;
+    this.placeholder.traverse((child) => {
+      const mesh = child as Mesh;
+      const material = mesh.material;
+      if (!isFadeable(material)) return;
+      material.opacity = value;
+      material.transparent = transparent;
+      material.depthWrite = !transparent;
+      mesh.castShadow = value > 0.5; // sem sombra fantasma enquanto some
+    });
+  }
+
+  /**
    * Gira o `root` em Y na direção do movimento horizontal, com suavização
    * independente de FPS. A frente do personagem é +Z local (ARCHITECTURE.md §5).
    */
@@ -71,6 +95,10 @@ export class Entity {
     );
     this.root.rotation.y += delta * (1 - Math.exp(-turnSpeed * dt));
   }
+}
+
+function isFadeable(material: unknown): material is MeshStandardMaterial {
+  return material instanceof MeshStandardMaterial;
 }
 
 /**

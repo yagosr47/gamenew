@@ -119,7 +119,9 @@ Ao emitir `entity:spawned`, o core entrega:
 - **`root: Object3D`** — **propriedade do core.** O core controla `position`, `rotation`, `scale` e a hierarquia acima dele.
   `GFX` **apenas adiciona filhos** ao `root` (o modelo) e nunca move o `root`.
 - **`placeholder: Object3D`** — malha provisória do core. `GFX` pode **somente** alternar `placeholder.visible`.
-  Se o carregamento do modelo falhar, o placeholder **deve** continuar visível.
+  Se o carregamento do modelo falhar, o placeholder **deve** continuar visível. O core mexe apenas na
+  **opacidade** dos materiais (`Entity.setPlaceholderOpacity`, usado pelo fade de câmera do §7) e nunca
+  em `visible` — os dois donos não se atropelam.
 
 **Convenções espaciais (obrigatórias para modelos):**
 
@@ -212,8 +214,10 @@ iluminação de arte) **adicionando filhos** à cena.
   não atravessa parede nem em deslocamento rápido. A prioridade é **nunca entrar no sólido**: se o
   obstáculo está mais perto que a distância confortável, a câmera cola no avatar (mínimo `0.15 m`) em vez
   de ficar dentro da parede. Como nessa hora o avatar enche a tela, o core publica `camera:distance`
-  (histerese de 10 cm) e o graphics desvanece o modelo — o core não sabe nada de material. No menu a órbita
-  continua livre (enquadramento fixo).
+  (histerese de 10 cm) e desvanece o **próprio placeholder** com `smoothstep` entre 0,9 m e 1,8 m
+  (`Entity.setPlaceholderOpacity`: opacidade, `transparent`, `depthWrite` e `castShadow`, **nunca**
+  `visible`). O graphics aplica o mesmo critério no modelo real quando o placeholder já foi trocado. No
+  menu a órbita continua livre (enquadramento fixo).
 - Apoiar em um bloco só conta se o topo estiver sob a pegada do corpo e abaixo dos pés no início do
   passo (`supportHeight`), o que evita "grudar" em paredes e deixa o coyote time funcionar em bordas.
 - **Sólidos móveis (plataformas/elevadores)**: `SolidBox.motion` = `{ axis: 'x' | 'y' | 'z', amplitude,

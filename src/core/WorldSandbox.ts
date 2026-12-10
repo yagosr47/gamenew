@@ -69,6 +69,16 @@ export const DEBUG_NODE_PREFIX = 'debug:';
  */
 /** Histerna do `camera:distance` (m): abaixo disso a mudança não interessa ao graphics. */
 const CAMERA_DISTANCE_DEADBAND = 0.1;
+/** Faixa de `camera:distance` em que o avatar some (m): opaco acima de FAR, invisível em NEAR. */
+const AVATAR_FADE_NEAR = 0.9;
+const AVATAR_FADE_FAR = 1.8;
+
+/** Opacidade do avatar para uma distância de câmera (degrau suave, sem depender de FPS). */
+function avatarOpacity(distance: number): number {
+  const t = (distance - AVATAR_FADE_NEAR) / (AVATAR_FADE_FAR - AVATAR_FADE_NEAR);
+  const clamped = Math.min(Math.max(t, 0), 1);
+  return clamped * clamped * (3 - 2 * clamped); // smoothstep
+}
 
 const DEBUG_SOLID_BLOCKS: readonly SolidBlockOptions[] = [
   { id: 'curb', center: [5.4, 0.14, -1.5], size: [2.8, 0.28, 1.4] }, // meio-fio de 0,28 m (sobe andando)
@@ -193,6 +203,12 @@ export class WorldSandbox implements Updatable {
     this.bus.emit('world:ready', { scene: this.scene, playHalfExtent: this.playHalfExtent });
 
     this.entities.add(this.player);
+
+    // O avatar do core some quando a câmera cola nele; o evento também serve ao graphics,
+    // que desvanece o modelo real pelo mesmo critério.
+    this.bus.on('camera:distance', ({ distance }) => {
+      this.player.setPlaceholderOpacity(avatarOpacity(distance));
+    });
   }
 
   setMode(mode: SandboxMode): void {
